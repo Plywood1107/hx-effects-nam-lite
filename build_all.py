@@ -275,13 +275,16 @@ BLOB0_WORDS_OVL = 0x7E000              # six host graphs and the overlay payload
 # each, above NAM's slots, in this order. With more overlays than Ottobit, Blob 0's buffer takes all the DDR2 left below
 # DDR2_LIMIT (the old Heap 6 end, under the User IR store at 0x2a912c) after NAM's slots and the rings.
 OVERLAYS = ('ottobit', 'syntax', 'doomchug', 'purewhitey', 'greasy', 'drumchapel', 'hostprobe', 'bethblahem', 'puggy')
-# The cost the unit is told for each overlay effect (Entry 0 Table 1; NAM's DSP_COST scale). Alone an overlay needs
-# only its kernel (a few %), but with two or more in a preset each is copied in on every call: about 25 cycles a word
-# (meter, 2026-11-10: ~28,000 cycles for ~1,100 words, ~19 % of a call). At a flat 700 the unit let Commander + Doom
-# Chug + Drum Chapel + Pure Whitey into one preset and the DSP locked up (2026-11-18); a flat 2,300 was too strict
-# (user). So: about 300 for the kernel plus 1 per word copied in (code + data, this build's manifest), to the 50.
-OVL_COST = dict(ottobit=1300, syntax=1300, doomchug=900, bethblahem=1000, puggy=1000, greasy=1000, drumchapel=1550,
-                purewhitey=1100, hostprobe=1100)
+# The cost the unit is told for each overlay effect (Entry 0 Table 1; NAM's DSP_COST scale, 75 units a measured
+# point). With two or more overlays in a preset, each is swapped in and out on every call: its code and data in, its
+# slots out. Since the streaming swap (2026-11-29) that is 2.63 cycles a word on the unit (2.70 worst; it was 29).
+# Charge = (its own worst steady reading over the rig's base, Phase 0 and 2026-11-29, + (code + data + slots) x 2.70
+# cycles / 1,509 cycles a point) x 75 x 1.15 margin, up to the 50. HANDOVER "Phase 1, the overlay swap" has the
+# readings. (Under the old swap: 1300/900/1000/1000/1000/1550/1100; a flat 700 let Garrrry Tank + Doom Chug + Drum
+# Chapel + Pure Whitey lock the DSP, 2026-11-18; that preset plays under the new swap.) Syntax and hostprobe are
+# not measured and keep their old charges.
+OVL_COST = dict(ottobit=600, syntax=1300, doomchug=450, bethblahem=550, puggy=500, greasy=500, drumchapel=1000,
+                purewhitey=550, hostprobe=1100)
 for _k in OVERLAYS:
     EFFECTS[_k]['cost'] = OVL_COST[_k]
 RING_OVERLAYS = ('ottobit', 'purewhitey')

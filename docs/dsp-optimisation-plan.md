@@ -10,7 +10,7 @@ rig first, then five pieces of work, in this order. Each one is its own branch, 
   86 % of the DSP. Our reading of PV Vitriol Lead (35.6 %) matches nocaseguy's Stomp figure (53,503 cycles = 35.5 %).
 - **Overlay effects**: about 3-4 % alone, but two in a preset pay about 33 % for swapping code in on every call
   (~25 cycles a word copied from DDR2, ~1,100 words a swap). They are charged 12-17 %, which is too much alone and
-  too little in pairs.
+  too little in pairs. (Fixed in Phase 1: 2.6 cycles a word, 3-4 % a pair.)
 - **Over-charged stock blocks**: Feedbacker 5 % vs 29 %, the Poly pitch family 28-32 % vs 48-53 %, 80A Flanger 7 vs
   23, Tone Sovereign stereo 20 vs 38, Grammatico LG and Fullerton 21-23 vs 37-39.
 - **Under-charged**: Industrial Fuzz 42 % mono and 49 % stereo, vs 13 % and 23 %.
@@ -37,37 +37,32 @@ rig first, then five pieces of work, in this order. Each one is its own branch, 
 5. **Re-run** the sweep with noise and corners (about 3 h a pass at 12 s a point; a corner pass is longer). Run the two
    distortions and the synth that gave no frames, and the overlays alone and in pairs.
 
-## Phase 1: a cheaper overlay swap (the biggest win)
+## Phase 1: a cheaper overlay swap (DONE 2026-11-29, branch `overlay-swap`)
 
-The stub (`effects/common/ovl_stub_kernel.py`, `o_swap`) already skips the copy when the wanted effect is in the
-region. The cost is the copy itself: the outgoing slots back to DDR2, then the incoming code and data, one word at
-a time through the core, which stalls on every DDR2 read.
+**Result**: a swap now costs **2.63 cycles a word** on the unit (was 29.0), about 11x cheaper. A swapping pair costs
+3-4 points over its two kernels, not 30-45. The preset that locked the DSP on 2026-11-18 (Garrrry Tank + Doom Chug +
+Drum Chapel + Pure Whitey) plays, and every overlay plays alone. Readings and design: HANDOVER "Phase 1, the overlay
+swap".
 
-1. **Measure the swap on the unit** with the resident Probe: Ottobit alone, Ottobit + Doom Chug, and each pair. Fit the
-   cycles per word, and split code, data and slot words.
-2. **Shrink what is copied.**
-   - Copy only the data words a kernel writes. Constant tables are copied in at every swap; give each member a
-     constant part that stays in DDR2 and is read in place (reading data from DDR2 works; only running 48-bit code
-     from DDR2 froze the unit), if the kernel reads it rarely enough. Measure each kernel's reads of each table first.
-   - Put shared code (Greasy and Bethblahem both carry Corrupt's tracker and Doom Chug's drone) in one copy.
-   - Every word saved is about 25 cycles, so each kernel's size becomes worth trimming.
-3. **External-port DMA for the copy.** On the ADSP-2146x, EP DMA can move DDR2 to internal memory without a core stall
-   per word, which should be several times faster. **NAM already does this**: its kernel runs chained DMA on EP
-   channel 0 (DMAC0 0x180b, the EIEP0..CPEP0 registers 0x1820..0x1826), proven on the unit, and its check models
-   the channel in ssim (`tools/sharc/nam_multi.py`, ChainDma, with timing). So:
-   - the overlay swap uses **EP channel 1**, never NAM's channel 0, unless a shared scheme is proven (a preset can
-     hold NAM and overlays together, and the two kernels run in turn within one audio call);
-   - check that stock Entry 2 never touches channel 1 or its registers (scan for writes to the DMA register block);
-   - reuse ChainDma (extended to channel 1) in the stub's ssim check, so the interleaved check covers the DMA;
-   - wait for completion cheaply before the jump, and fall back to the core copy if the channel isn't idle.
-4. **Two regions, if room can be found.** With two regions, the two overlays most presets hold would never swap. This
-   needs about 1,100 more internal words. Look again at Block 0 and Block 2 (nocaseguy's heap move frees Block 0 room,
-   but conflicts with NAM; see Phase 4), and at what compact_blob0 left.
-5. **Re-cost the overlays** (`build_all.py` OVL_COST) from the new swap cost: the kernel's own worst plus the swap,
-   since a fixed charge must assume the worst case.
-6. **Acceptance**: the stub's interleaved check passes; on the unit, the measured pair cost drops; Commander + Doom
-   Chug + Drum Chapel + Pure Whitey (the preset that locked the DSP on 2026-11-18) plays; every overlay still plays
-   alone.
+What was done, against the original steps:
+
+1. **Measured** (Phase 0's pairs): 29.0 cycles a word moved, code about 70 % of every swap. The Hardware Reference
+   explains it: DDR2 read optimization streams back-to-back sequential core reads at about one word a DDR2 clock,
+   but one instruction between two reads makes each wait about 11. The old copy loop had three.
+2. **Streaming copy, no DMA** (replaces steps 2-3): `o_rd` / `o_wr` in `ovl_stub_kernel.py`, a two-instruction loop
+   in which every instruction reads DDR2 on DM and writes the region on PM. Not a one-instruction loop, because of
+   anomaly 15000016 (the stub and the region are both in Block 3). The Hardware Reference puts core reads at about
+   the speed of EP DMA, and the unit agrees, so the DMA step and the copy-shrinking step are dropped: at 2.6 cycles
+   a word, trimming constant tables or sharing code would save a fraction of a point.
+3. **Two regions**: dropped. A swap is now worth about 1-3 points, not ~1,100 internal words.
+4. **Re-costed** (`build_all.py` OVL_COST): each overlay's worst steady reading plus its swap (code + data + slots at
+   2.70 cycles a word), x 1.15, up to the 50: Drum Chapel 1000, Bam Crusher 600, Pure Whitey and Bethblahem 550,
+   Greasy Strangler and Puggy Puncher 500, Doom Chug 450 (were 1550/1300/1100/1000/1000/1000/900).
+5. **Acceptance**: the stub's interleaved ssim check passes (all seven, every call swapping, 84,000 samples); on the
+   unit the pair cost dropped as above, the 2026-11-18 preset plays, and every overlay plays alone.
+
+Not yet tried on the unit: a preset filled to the new charges (several overlays with heavy stock blocks). Do it with
+Phase 2's heavy-preset test.
 
 ## Phase 2: fairer block costs
 
@@ -144,8 +139,8 @@ Pick targets by cycles saved times how often the block is used.
 | Step | Branch | Needs the user |
 |---|---|---|
 | Phase 0 | `dsp-rig` | flash the probe image; 3D for the sweep; the amp set up at the speaker |
-| Phase 2.1 (Industrial Fuzz) | `fair-costs` | flash and play it |
-| Phase 1 | `overlay-swap` | flash; play the overlay combinations |
+| Phase 2.1 (Industrial Fuzz, done 2026-11-29) | `bethblahem-prim` | flash and play it |
+| Phase 1 (done 2026-11-29) | `overlay-swap` | flash; play the overlay combinations |
 | Phase 2.2-2.5 | `fair-costs` | approve the cost table; play the heavy presets |
 | Phase 3 | `nam-speed` | flash; listen to NAM captures; nearby for two-NAM presets |
 | Phase 4 | `dsp-opt-port` | flash; play the affected models |

@@ -252,9 +252,10 @@ stock's end and ours (not in the partition table; presets and IRs live elsewhere
   Letters are text from 12 pointers at 0x280a43c0 (now C C D D E F F G G A A B). The sign the HX Effects shows is a
   6x19 1-bit scribble-strip icon (set 10, index 11, at 0x280986d8; used only by the tuner), now a '#'. Entry 8's
   Tuner_Flat (the Stomp-style picture) is redrawn too but is not what this unit's tuner shows.
-- **Per-effect overlay DSP costs** (`build_all.py` OVL_COST: Drum Chapel 1550, Ottobit 1300, Pure Whitey 1100,
-  Greasy/Bethblahem/Puggy 1000, Doom Chug 900). A flat 700 let Commander + Doom Chug + Drum Chapel + Pure Whitey
-  crash the unit (2026-11-18); a flat 2300 was too strict (user).
+- **Per-effect overlay DSP costs** (`build_all.py` OVL_COST). Since 2026-11-29 (the streaming swap): Drum Chapel
+  1000, Ottobit 600, Pure Whitey and Bethblahem 550, Greasy and Puggy 500, Doom Chug 450, from the unit's readings
+  (see "Phase 1, the overlay swap"). Before: 1550/1300/1100/1000/1000/1000/900. A flat 700 let Commander + Doom
+  Chug + Drum Chapel + Pure Whitey crash the unit under the old swap (2026-11-18); a flat 2300 was too strict (user).
 - **Display names** (user, 2026-11-21): Geiger "Bolt, Rocket!", Commander "Garrrry Tank", Corrupt "Quality Polis",
   Ottobit "Bam Crusher". Display only: the HD2_ model names and the code's names stay, so presets keep working.
 - **8 snapshots: not feasible.** snapshotModel keeps 4 fixed 0x26c-byte records with `cmp #4` loops at about a dozen
@@ -793,6 +794,52 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   of the same tree (`tools/recipe.py apply` on stock reproduces each MD5). Other builds with Bethblahem carry the bug
   until rebuilt.
 - **Not pursued** (the user's call): Killer Z, Bronze Master and 3 OSC Synth giving no Probe frames.
+
+## 2026-11-29: Phase 1, the overlay swap (branch `overlay-swap`)
+
+- **What a swap moves** (`o_swap` in effects/common/ovl_stub_kernel.py, one word at a time through the core): the
+  outgoing member's slots back to DDR2, then the incoming member's code (normal words) and all its data. Per member
+  (code / data / slots): Ottobit 660/316/132, Doom Chug 525/77/45, Bethblahem 600/80/56, Puggy 567/133/58, Greasy
+  597/128/104, Drum Chapel 1,107/254/170, Pure Whitey 633/151/38. Code is about 70 % of every swap.
+- **Cost per word**: the five measured pairs (Phase 0) fit **29.0 cycles a word moved** through zero (each 28.6-29.2;
+  free fit 27.5 a word + 2,671 a round). So the copy is the whole cost; trimming constant data saves at most ~20 %.
+- **EP DMA channel 1 is free in stock**: a scan of stock Entry 2 for IOP constants in 0x1800..0x18ff finds only
+  SDCTL 0x1800, DDR2CTL0-5 0x1812-0x1817, DDR2STAT0 0x181e (one init routine at 0x8c101) and DDR2STAT1 0x1840; nothing
+  names DMAC0/1 or any TCB register. The same scan on our build sees NAM's DMAC0, ICEP0 and CPEP0. From the ADSP-214xx
+  Hardware Reference (rev 1.1, Appendix B): DMAC1 0x180c; EIEP1 0x1830, EMEP1 0x1831, ECEP1 0x1832, IIEP1 0x1833,
+  IMEP1 0x1834, ICEP1 0x1835, CPEP1 0x1836 (not 0x1828..: that guess was wrong).
+- **Why 29 cycles a word** (HRM 4-147..4-153): with DDR2 read optimization on (DDR2CTL0 bit 27, the default, modifier
+  1), back-to-back sequential core reads stream at about 1 DDR2 clock a word (HRM Table 4-35: core reads 495-742 MB/s
+  at 400 MHz, about the same as DMA's 473-700). One instruction between two reads makes each read wait about 11 DDR2
+  clocks. The old loops had three. So DMA is not needed: a copy loop whose every instruction reads DDR2 should be
+  near DMA speed, about 10x the old one.
+- **The new swap** (`o_rd`, `o_wr` in ovl_stub_kernel.py): a two-instruction loop, each `R = DM(I3,M3), PM(I12,M12)
+  = R'` (a DDR2 read on DM and a region write on PM in the same cycle), read one ahead, odd counts copying a word
+  first. Not a one-instruction loop: **anomaly 15000016** (a PM access in a single-instruction loop of more than 4 may
+  be corrupted on a block conflict; the stub and the region are both in Block 3). Others checked: 15000015 (more than
+  4,096 sequential DDR2 reads with optimization: ours are at most 1,107), 15000028 (needs a multiply), 15000024 (VISA
+  only). The stub saves M3, I12, M12, L12 too (SV is 12 words). Both routines copy N words exactly in ssim for every
+  N from 4 to 40; layout() refuses a member with fewer than 4 words to copy.
+- **On the unit** (rig image d548c932, `dsp_load.py measure 3D ... --seconds 16`, 3D restored after each; log
+  build/dsp_load/swap-run.log): base 18.6 %, as in Phase 0. Overlays alone (over base): Ottobit 4.1, Doom Chug 3.7,
+  Bethblahem 4.5, Puggy 4.1, Greasy 3.9, Drum Chapel 7.7, Pure Whitey 4.0. Pairs (over base, then the swap's share
+  over the two kernels alone): Ottobit x2 8.2 (no swap, as before); Ottobit + Doom Chug 10.9 / +3.1 (Phase 0: 41.9
+  over base); + Pure Whitey 11.4 / +3.3 (45.8); Puggy + Ottobit 11.4 / +3.2 (44.4); Doom Chug + Drum Chapel 15.3 /
+  +3.9 (54.0); Greasy + Bethblahem 11.1 / +2.7 (38.7). **2.63 cycles a word moved** (each 2.58-2.70; was 29.0), about
+  11x faster: a swapping pair now costs 3-4 points, not 30-45. No DMA needed. The first two base readings decoded no
+  frames because of room noise (tones present, background ~10 dB up); quiet room, monitor up: fine.
+- **Image**: Real Names full build with the new swap, MD5 352501649db64de332e46679e7e9b982, verified ALL OK, flashed
+  and booted 2026-11-29 (replaces 2b798170 on the unit). User, the same day: all working, including Garrrry Tank +
+  Doom Chug + Drum Chapel + Pure Whitey (the preset that locked the DSP on 2026-11-18) and every overlay alone. So
+  plan Phase 1's acceptance test passes.
+- **Re-costed** (OVL_COST, build_all.py): own worst steady reading + (code + data + slots) x 2.70 cycles, x 1.15,
+  up to the 50. Drum Chapel 1000, Ottobit 600, Pure Whitey 550, Bethblahem 550, Puggy 500, Greasy 500, Doom Chug 450.
+  Plan Phase 1 rewritten as done (DMA, copy shrinking and two regions dropped). Real Names image with these charges:
+  MD5 9fd3aa0147e4b8974c26f48a1ead1fcc, verified ALL OK, flashed and booted 2026-11-29 (on the unit). User, the same
+  day: all working, including presets filled close to the new limits. Setup page: web/recipe-full-names.bin
+  rebuilds 9fd3aa01, web/recipe-full.bin the plain full build of the same tree (19ef759bd8a2831984aed1c58dc457bb,
+  verified ALL OK; `recipe.py apply` on stock reproduces each). fw-catalog.js regenerated: only the seven overlay
+  costs changed. Not deployed yet.
 
 ## Don'ts
 

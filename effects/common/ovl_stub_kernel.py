@@ -25,7 +25,7 @@ import sasm  # noqa: E402  (kernel_rig puts tools/sharc on the path)
 import ssim  # noqa: E402
 
 GCALLS_OFF = 21                          # kernel_rig.Spec's layout: SAVE (21 words), then G_CALLS
-NSV = 8                                  # the stub's save words
+NSV = 12                                 # the stub's save words
 NDESC = 5                                # SRC_CODE, N_CODE, SRC_DATA, N_DATA, SLOTS_OFF
 # The meter (build_all.py --meter): the real cycles a member takes, swap included, reported as beeps while that block's
 # Pattern knob is on 8: every 20 UNITs of calls, a low 220 Hz mark, then one 440 Hz beep per 16,384 cycles of the worst
@@ -209,8 +209,15 @@ o_swap:
     DM(SV + 5) = R4;
     DM(SV + 6) = I3;
     DM(SV + 7) = I4;
+    DM(SV + 8) = M3;
+    DM(SV + 9) = I12;
+    DM(SV + 10) = M12;
+    DM(SV + 11) = L12;
     L3 = 0;
     L4 = 0;
+    L12 = 0;
+    M3 = 1;
+    M12 = 1;
     R2 = R0;                            // the incoming descriptor
     R1 = PASS R1;
     IF EQ JUMP o_in;
@@ -219,7 +226,7 @@ o_swap:
     R0 = DM(2, I4);                     // its data's home
     R1 = DM(3, I4);                     // N_DATA
     R3 = DM(4, I4);                     // SLOTS_OFF
-    R1 = R1 - R3;                       // the slots' length
+    R1 = R1 - R3;                       // the slots' length (at least 4: layout() checks)
     R4 = GCALLS_OFF;
     R4 = R0 + R4;
     I4 = R4;
@@ -227,14 +234,10 @@ o_swap:
     DM(0, I4) = R4;
     R4 = DATA0;
     R4 = R4 + R3;
-    I3 = R4;
+    I12 = R4;                           // from the region (PM side)
     R4 = R0 + R3;
-    I4 = R4;
-o_out:
-    R0 = DM(I3, 1);
-    DM(I4, 1) = R0;
-    R1 = R1 - 1;
-    IF NE JUMP o_out;
+    I3 = R4;                            // to its home in DDR2 (DM side)
+    CALL o_wr;
 o_in:
     // ---- the incoming effect's code, then its data
     I4 = R2;
@@ -243,19 +246,12 @@ o_in:
     R3 = DM(2, I4);
     R4 = DM(3, I4);
     I3 = R0;
-    I4 = CODE_N;
-o_c:
-    R0 = DM(I3, 1);
-    DM(I4, 1) = R0;
-    R1 = R1 - 1;
-    IF NE JUMP o_c;
+    I12 = CODE_N;
+    CALL o_rd;
     I3 = R3;
-    I4 = DATA0;
-o_d:
-    R0 = DM(I3, 1);
-    DM(I4, 1) = R0;
-    R4 = R4 - 1;
-    IF NE JUMP o_d;
+    I12 = DATA0;
+    R1 = R4;
+    CALL o_rd;
     FLUSH CACHE;
     DM(CUR) = R2;
     R1 = DM(SV + 2);
@@ -264,6 +260,51 @@ o_d:
     R4 = DM(SV + 5);
     I3 = DM(SV + 6);
     I4 = DM(SV + 7);
+    M3 = DM(SV + 8);
+    I12 = DM(SV + 9);
+    M12 = DM(SV + 10);
+    L12 = DM(SV + 11);
+    RTS;
+
+// The copies, R1 words (at least 4: layout() checks), I3/M3 the DM side (DDR2), I12/M12 the PM side (the region).
+// The loop is two instructions, each a DDR2 access on the DM bus and an internal one on the PM bus, so the DDR2
+// reads run back to back and stream from the controller's read buffer at about a word per DDR2 clock (HRM
+// 4-149..4-153); with any instruction between two reads each waits about 11 DDR2 clocks (the old loops, ~29 core
+// cycles a word on the unit). Not one instruction: anomaly 15000016 (a PM access in a single-instruction loop of
+// more than 4 can be corrupted when it conflicts with another access to its block, as here: the stub and the
+// region are both in Block 3). Each store takes the register as it was before that instruction's load, so the
+// first word of each pair is read ahead and the last stored after the loop; an odd count copies one word first.
+o_rd:                                   // DDR2 -> the region
+    BTST R1 BY 0;
+    IF SZ JUMP o_rd2;
+    R0 = DM(I3, M3);
+    PM(I12, M12) = R0;
+o_rd2:
+    R1 = LSHIFT R1 BY -1;
+    R1 = R1 - 1;
+    R0 = DM(I3, M3);
+    LCNTR = R1, DO o_rdb UNTIL LCE;
+    R1 = DM(I3, M3), PM(I12, M12) = R0;
+o_rdb:
+    R0 = DM(I3, M3), PM(I12, M12) = R1;
+    R1 = DM(I3, M3), PM(I12, M12) = R0;
+    PM(I12, M12) = R1;
+    RTS;
+o_wr:                                   // the region -> DDR2
+    BTST R1 BY 0;
+    IF SZ JUMP o_wr2;
+    R0 = PM(I12, M12);
+    DM(I3, M3) = R0;
+o_wr2:
+    R1 = LSHIFT R1 BY -1;
+    R1 = R1 - 1;
+    R0 = PM(I12, M12);
+    LCNTR = R1, DO o_wrb UNTIL LCE;
+    DM(I3, M3) = R0, R1 = PM(I12, M12);
+o_wrb:
+    DM(I3, M3) = R1, R0 = PM(I12, M12);
+    DM(I3, M3) = R0, R1 = PM(I12, M12);
+    DM(I3, M3) = R1;
     RTS;
 """
 
@@ -351,6 +392,7 @@ def layout(members, base):
         words += code
         src_data = base + len(words)
         words += dwords
+        assert min(len(code), len(dwords), len(dwords) - (syms['SLOTS'] - data0)) >= 4, f'{name}: the swap loops copy at least 4 words'
         ms.append(dict(name=name, src_code=src_code, n_code=len(code), src_data=src_data, n_data=len(dwords),
                        slots_off=syms['SLOTS'] - data0, kernel=syms[entry], pattern_word=spec.knobs.get('pattern', 6)))   # (only --meter reads it)
     return words, dict(code_n=normal_of(code48), data0=data0, members=ms)
