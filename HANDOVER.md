@@ -789,8 +789,10 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   word with a stock one (only 0x045e, Puggy, with 0x216).
 - **Image**: Real Names full build, MD5 2b798170f68873ab622614faad3614bc, verified ALL OK, flashed and booted. On the
   unit 2026-11-29: Industrial Fuzz mono and stereo sound like stock, Bethblahem plays alone and with Greasy Strangler.
-- **Still to do**: regenerate web/recipe-full.bin and recipe-full-names.bin from the fixed image; other builds with
-  Bethblahem carry the bug until rebuilt.
+- **Setup page**: web/recipe-full-names.bin is made from 2b798170 and web/recipe-full.bin from the plain full build
+  of the same tree (`tools/recipe.py apply` on stock reproduces each MD5). Other builds with Bethblahem carry the bug
+  until rebuilt.
+- **Not pursued** (the user's call): Killer Z, Bronze Master and 3 OSC Synth giving no Probe frames.
 
 ## Don'ts
 
