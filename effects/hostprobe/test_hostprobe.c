@@ -178,6 +178,28 @@ int main(void)
         CHECK(mx > 0.0f && mx <= 0.5f * 1.0001f, "load mode plays its tones at Level (%g)", (double)mx);
     }
 
+
+    /* Mode Noise: Level x xorshift32 in [-1, 1), the input ignored; mean near 0, flat in amplitude */
+    {
+        HostprobeState *hs = st;
+        const size_t NN = 16 * 6000;
+        fx_hostprobe.reset(st, 48000.0f);
+        run(st, 3, 0.25f, in, out, NN);
+        double mn = 0, sq = 0, mx = 0;
+        uint32_t r = HOSTPROBE_SEED;
+        int exact = 1;
+        for (size_t i = 0; i < NN; i++) {
+            r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+            float want = ((float)(r >> 8) * 1.1920928955078125e-07f - 1.0f) * 0.25f;
+            if (out[i] != want) exact = 0;
+            mn += out[i]; sq += (double)out[i] * out[i]; if (fabs(out[i]) > mx) mx = fabs(out[i]);
+        }
+        mn /= (double)NN;
+        double rms = sqrt(sq / (double)NN);
+        CHECK(exact && hs->rnd == r, "noise is the xorshift32 sequence from the seed");
+        CHECK(fabs(mn) < 0.002 && fabs(rms / (0.25 / sqrt(3.0)) - 1) < 0.01 && mx <= 0.25, "noise mean %g rms %g peak %g", mn, rms, mx);
+    }
+
     printf("hostprobe: %d checks, %d failures\n", checks, fails);
     free(st);
     free(in);

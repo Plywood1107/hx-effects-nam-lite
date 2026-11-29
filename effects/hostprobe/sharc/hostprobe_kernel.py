@@ -29,6 +29,7 @@ NSYM = NPILOT + NBITS + NGAP
 SYNC, MAGIC, SDR_REQ, PAT_A, PAT_B = 0x9E3779B9, 0x50524233, 0x10000, 0xA5C3F00D, 0x5A3C0FF2
 IDLE_ADDR, IDLE_TEST = 0xC28C9, 0x42500000      # the DSP's idle word (hostprobe.h); a value for the check
 LSYM, LPILOT, LNWORDS, LNGAP, MAGIC_L = 480, 20, 6, 10, 0x5052424C   # Mode Load (hostprobe.h)
+SEED = 0x2545F491                               # Mode Noise's xorshift32 seed (hostprobe.h HOSTPROBE_SEED)
 LNBITS = 32 * LNWORDS
 LNSYM = LPILOT + LNBITS + LNGAP
 FRAME_SAMPLES = NSYM * SYM
@@ -36,7 +37,7 @@ NSLOTS = 2
 MAX_CODE, MAX_DATA = 515, 452                  # the overlay region today (Drum Chapel's), which it replaces
 
 STATE = ['PEAK', 'SQ', 'SUM', 'WCALLS', 'WIN', 'LPEAK', 'LSQ', 'LSUM', 'LWIN', 'SPOS', 'SIDX', 'PH', 'STEP', 'FRAMES',
-         'CALLS', 'MSTAT', 'MBAD', 'MODE', 'IDLEMIN', 'FSYM', 'FPIL', 'FPB', 'FNSYM'] + [f'FR{k}' for k in range(NWORDS)]
+         'CALLS', 'MSTAT', 'MBAD', 'MODE', 'IDLEMIN', 'FSYM', 'FPIL', 'FPB', 'FNSYM', 'RND'] + [f'FR{k}' for k in range(NWORDS)]
 
 # The host in the check: a call-list entry whose word 2 points at an instance struct
 ENTRY, STRUCT = 0xB7000, 0xB7010
@@ -61,7 +62,7 @@ def make_spec(block=True):
                    extra_equ=[f'.equ {k}, {v:#x}' for k, v in dict(
                        WIN_CALLS=WIN_CALLS, WIN_SAMPLES=16 * WIN_CALLS, SYM=SYM, NPILOT=NPILOT, NBITS=NBITS, NSYM=NSYM,
                        NSIN=NSIN, SYNC=SYNC, MAGIC=MAGIC, SDR_REQ=SDR_REQ, PAT_A=PAT_A, PAT_B=PAT_B, IDLE_ADDR=IDLE_ADDR,
-                       LSYM=LSYM, LPILOT=LPILOT, LNBITS=LNBITS, LNSYM=LNSYM, MAGIC_L=MAGIC_L).items()])
+                       LSYM=LSYM, LPILOT=LPILOT, LNBITS=LNBITS, LNSYM=LNSYM, MAGIC_L=MAGIC_L, SEED=SEED).items()])
     spec.places['b2'] = (0xC4EF8, 0xC5554, 0xE4850)       # a probe-only placement, for the check
     entry, inst = host_words(block)
     spec.i3 = ENTRY
@@ -84,13 +85,15 @@ CASES = [
     dict(time=0.5, mode=0, level=1.0),
     dict(time=0.5, mode=1, level=0.25),          # Pass
     dict(time=0.5, mode=2, level=1.0),           # Load
+    dict(time=0.5, mode=3, level=0.25),          # Noise
+    dict(time=0.5, mode=3, level=1.0),
     dict(time=9.0, mode=7, level=9.0),           # out of range
     dict(time=-1, mode=-3, level=-1),
 ]
 
 
 def rnd_knobs(r):
-    return dict(time=r.uniform(0.1, 4), mode=r.randint(0, 2), level=r.uniform(0, 1))
+    return dict(time=r.uniform(0.1, 4), mode=r.randint(0, 3), level=r.uniform(0, 1))
 
 
 def sizes(place='b2'):
@@ -117,7 +120,7 @@ def long_check(spec, place, frames=3.1, mode=0):
     got = (rig.sim.rd(SDR_A), rig.sim.rd(SDR_A + SDR_REQ - 1))
     want = (PAT_A, PAT_B) if spec.extra_writes else (0, 0)
     assert got == want, f'the memory test left {got[0]:#x}, {got[1]:#x}, not {want[0]:#x}, {want[1]:#x}'
-    print(f'  long run{" (Load)" if mode == 2 else ""}: {nblk * 16} samples ({frames:.1f} frames) identical; the block\'s words '
+    print(f'  long run{" (Load)" if mode == 2 else " (Noise)" if mode == 3 else ""}: {nblk * 16} samples ({frames:.1f} frames) identical; the block\'s words '
           f'{"hold the test pattern" if spec.extra_writes else "untouched"}')
 
 
@@ -142,6 +145,7 @@ if __name__ == '__main__':
             long_check(SPEC, place)
             long_check(empty, place, frames=1.05)
             long_check(SPEC, place, frames=3.2, mode=2)
+            long_check(SPEC, place, frames=1.05, mode=3)
         except AssertionError as ex:
             sys.exit(f'hostprobe_kernel.py: CHECK FAILED: {ex}')
         print('CHECK OK')

@@ -32,7 +32,7 @@
 #include "../common/fx.h"
 
 enum { HP_TIME, HP_MODE, HP_LEVEL, HP_NPARAMS };
-enum { HP_REPORT, HP_PASS, HP_LOAD };
+enum { HP_REPORT, HP_PASS, HP_LOAD, HP_NOISE };
 
 #define HOSTPROBE_WIN_CALLS 3000          /* calls a meter window: 48,000 samples, 1 s */
 #define HOSTPROBE_SYM 120                 /* samples a symbol */
@@ -55,6 +55,10 @@ enum { HP_REPORT, HP_PASS, HP_LOAD };
 #define HOSTPROBE_LNGAP 10
 #define HOSTPROBE_LNSYM (HOSTPROBE_LPILOT + HOSTPROBE_LNBITS + HOSTPROBE_LNGAP)
 #define HOSTPROBE_MAGIC_L 0x5052424Cu     /* "PRBL" */
+/* Mode Noise (3): white noise out, Level x a uniform value in [-1, 1) from xorshift32 (bits 31..8 of the state,
+   seeded HOSTPROBE_SEED at the first sample), the input ignored: a signal source for the block after it
+   (tools/dsp_load.py puts a Probe in Noise before the block under test and one in Load after it). */
+#define HOSTPROBE_SEED 0x2545F491u
 #define HOSTPROBE_SDR_REQ 0x10000u        /* SDRAM words the graph member asks for (build_all.py) */
 #define HOSTPROBE_PAT_A 0xA5C3F00Du
 #define HOSTPROBE_PAT_B 0x5A3C0FF2u
@@ -74,6 +78,7 @@ typedef struct {
     uint32_t mstat, mbad;                 /* the memory test: 1 once written; mismatches seen */
     uint32_t mem[2];                      /* the block's first and last word, as the test left them */
     uint32_t idle, idlemin;               /* the idle word (the host's, hostprobe_set_idle); its lowest this frame */
+    uint32_t rnd;                         /* Mode Noise's xorshift32 state (0: not seeded yet) */
     uint32_t frame[HOSTPROBE_NWORDS];
 } HostprobeState;
 

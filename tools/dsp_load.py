@@ -5,23 +5,26 @@ usage:
   .venv/bin/python tools/dsp_load.py listen [--seconds S] [--device NAME] [--save REC.wav]
         record the unit's output from a microphone (default: the Mac's own), decode the Probe's frames, print the load
   .venv/bin/python tools/dsp_load.py measure SLOT [MODEL ...] [--seconds S] [--device NAME] [--save REC.wav]
-        build a preset in SLOT with the MODELs (firmware model names, as preset_send.py models lists them) on the
-        main path and the Probe after them, switch to it, listen, then put SLOT back exactly as it was and switch back
-        to the preset that was loaded. No MODEL: the Probe alone (the base load).
+        build a preset in SLOT: a Probe on Noise, the MODELs (firmware model names, as preset_send.py models lists
+        them), a Probe on Load; switch to it, listen, then put SLOT back exactly as it was and switch back to the
+        preset that was loaded. No MODEL: the two Probes alone (the base load). --silent: the first Probe silent.
   .venv/bin/python tools/dsp_load.py sweep SLOT [--categories amp,reverb,...] [--start N] [--limit N] [--only M1,M2] [--seconds S]
-                                                               [--out FILE.jsonl]
-        every model alone with the Probe after it, in SLOT (backed up once, put back at the end), heavy categories
-        first, the base (the Probe alone) again every 25 models; a line of JSON a result (build/dsp_load/); stops if
-        the base gives no frames after three silent models
+                                                               [--corners] [--out FILE.jsonl]
+        every model alone between the two Probes, in SLOT (backed up once, put back at the end), heavy categories
+        first, the base (the Probes alone) again every 25 models; a line of JSON a result (build/dsp_load/); stops if
+        the base gives no frames after three silent models. One point a model: its factory knobs with noise in.
+        --corners: six (silent, noise, all knobs at max, all at min, two seeded random sets; all but the first with
+        noise), the model's figure being its worst point.
   .venv/bin/python tools/dsp_load.py models                    the models a sweep goes through, in its order
   .venv/bin/python tools/dsp_load.py decode REC.wav            a recording made before
   .venv/bin/python tools/dsp_load.py selftest                  the C reference's frames, through a simulated path
 
-Needs: the probe image on the unit (python build.py full -- --hostprobe; Drum Chapel's place, Delay > Mono >
-"Probe"), HX Edit closed, ffmpeg (brew install ffmpeg), and the unit's output audible to the microphone (an amp or
-monitor; turn it up until the bursts are clearly heard, not distorted). The Probe must be the last block, with Mode on
-Load (this tool sets it): it replaces the sound with its bursts, one every 2.22 s of 10 ms tones, so a 12 s
-recording holds four or five frames.
+Needs: the rig image on the unit (python build.py full -- --dsprig: the Probe resident in Geiger's place,
+Distortion > Mono > "Probe", so measuring an overlay effect swaps nothing the Probe causes), HX Edit closed, and the
+unit's output audible to the microphone (an amp or monitor; turn it up until the bursts are clearly heard, not
+distorted). The tool builds each preset as Probe (Noise: white noise at Level 0.25, -12 dBFS peak, so the block under
+test has a signal) -> the block -> Probe (Load: it replaces the sound with its bursts, one every 2.22 s of 10 ms tones,
+so a 12 s recording holds four or five frames). Both Probes are in the base reading.
 
 The load: the DSP's idle word (DM 0xc28c9 on the HX Effects, its HX Stomp twin at 0xc2fd5), read by the Probe every
 16-sample call. Each frame carries its value at the frame's start and its lowest since the last frame (the busiest
@@ -46,9 +49,13 @@ sys.path.insert(0, HERE)
 import input_level as il  # noqa: E402
 
 PY = sys.executable
-PROBE_IMAGE = os.path.join(ROOT, 'build', 'HX_Effects_v3.80.0_NAM_Amps_Effects_HostProbe.hxf')
-PROBE_MODEL = 'VIC_DelayRatchetMono'        # Drum Chapel's host; the probe image puts the Probe there
+PROBE_IMAGE = os.path.join(ROOT, 'build', 'HX_Effects_v3.80.0_NAM_Amps_Effects_DspRig.hxf')
+PROBE_MODEL = 'HD2_DistMegaphoneMono'       # Geiger's host; the rig image (--dsprig) puts the resident Probe there
 LOAD = 2                                    # the Probe's Mode Load: 6 words of 10 ms symbols, a frame 2.22 s
+NOISE = 3                                   # Mode Noise: white noise at Level, the input ignored
+NOISE_LEVEL = 0.25                          # -12 dBFS peak (uniform: about -16.8 dBFS RMS)
+POINTS = ('noise',)                         # a sweep's points a model (--corners: CORNERS)
+CORNERS = ('silent', 'noise', 'max', 'min', 'rand1', 'rand2')
 MAGIC_L, LSYM, LPILOT, LNWORDS = 0x5052424C, 480, 20, 6
 DEVICE = 'MacBook Air Microphone'
 LEVEL = 0.5                                 # the Probe's Level knob: its bursts' peak (1.0 = full scale)
@@ -100,8 +107,10 @@ def ldecode(x, rate):
     """The Probe's Load frames (Mode Load) in a recording: [sync, magic, frames, idle now, idle lowest, sum].
     The pilot first (input_level.decode); if that finds nothing, a search for the sync word itself, for a path that
     loses the 6 kHz pilot (a laptop's microphone off-axis to a guitar speaker hears 2 and 4 kHz, hardly 6)."""
-    got = [w for w in il.decode(x, rate, LSYM, LPILOT, LNWORDS) if w[1] == MAGIC_L]
-    return got or sync_search(x, rate)
+    got = {w[2]: w for w in il.decode(x, rate, LSYM, LPILOT, LNWORDS) if w[1] == MAGIC_L}
+    for w in sync_search(x, rate):                    # both, so a frame either one misses is still found
+        got.setdefault(w[2], w)
+    return [got[k] for k in sorted(got)]
 
 
 def sync_search(x, rate, max_wrong=3):
@@ -135,13 +144,43 @@ def sync_search(x, rate, max_wrong=3):
             j += 1
         k = i + int(np.argmin(wrong[i:j]))
         for start in (grid[k] + d * hop / 4 for d in range(-4, 5)):
-            bits, _ = il.bits_at(tn, start, sps, 32 * LNWORDS, gain, floor)
-            w = il.words_of(bits)
-            if len(w) == LNWORDS and w[0] == il.SYNC and w[1] == MAGIC_L and w[5] == sum(w[1:5]) & 0xFFFFFFFF:
+            bits, margin = il.bits_at(tn, start, sps, 32 * LNWORDS, gain, floor)
+            w = repair(bits, margin)
+            if w:
                 frames.append(w)
                 break
         i = j + 8 * 32 * LNWORDS
     return frames
+
+
+def frame_ok(w):
+    return (len(w) == LNWORDS and w[0] == il.SYNC and w[1] == MAGIC_L and w[5] == sum(w[1:5]) & 0xFFFFFFFF
+            and reading(w[3]) is not None and reading(w[4]) is not None)
+
+
+def repair(bits, margin, weakest=10, most=3):
+    """A Load frame from its bits, mending a few: words 0 and 1 are known (the sync and magic words), so they are
+    set; then, if the checksum fails, up to `most` of the `weakest` least certain bits of words 2-5 are flipped, each
+    set of flips tried in turn, and the first that makes the checksum hold (and both idle words read as percentages)
+    is kept. A room's noise costs a 192-bit frame one or two bits at a time; a 32-bit checksum makes a wrong mend
+    from at most 175 tries about 4e-8 likely. None if nothing holds."""
+    import itertools
+    if len(bits) < 32 * LNWORDS:
+        return None
+    b = np.array(bits[:32 * LNWORDS], dtype=np.uint8)
+    b[:64] = [(v >> (31 - j)) & 1 for v in (il.SYNC, MAGIC_L) for j in range(32)]
+    w = il.words_of(b)
+    if frame_ok(w):
+        return w
+    weak = 64 + np.argsort(np.asarray(margin[64:32 * LNWORDS]))[:weakest]
+    for n in range(1, most + 1):
+        for flips in itertools.combinations(weak, n):
+            c = b.copy()
+            c[list(flips)] ^= 1
+            w = il.words_of(c)
+            if frame_ok(w):
+                return w
+    return None
 
 
 def report(frames, out=print):
@@ -153,6 +192,8 @@ def report(frames, out=print):
     res = []
     for w in frames:
         now, low = w[3], w[4]
+        if w[2] <= 1 and len(frames) > 1:
+            low = now                     # frame 1's lowest covers the preset loading (about 85%): not the block's
         pn, pl = reading(now), reading(low)
         line = f'frame {w[2]:4d}: idle word {now:#010x} (float {f32(now):.4g}), lowest {low:#010x} (float {f32(low):.4g})'
         if pn is not None and pl is not None:
@@ -177,27 +218,63 @@ def listen(seconds, device, save=None, out=print):
     return report(ldecode(x, rate), out)
 
 
-def ps(*args, check=True):
-    r = subprocess.run([PY, os.path.join(HERE, 'preset_send.py'), *args], capture_output=True, text=True, cwd=ROOT)
+def ps(*args, check=True, tries=3):
+    """preset_send.py, tried up to three times: a USB answer now and then comes back garbled ("unexpected
+    notification service answer"), and every command it runs here (read, build, write, load) is safe to repeat;
+    write and build read back what they wrote."""
+    for k in range(tries):
+        r = subprocess.run([PY, os.path.join(HERE, 'preset_send.py'), *args], capture_output=True, text=True, cwd=ROOT)
+        if not r.returncode:
+            break
+        if k + 1 < tries:
+            print(f'preset_send.py {args[0]}: failed, trying again ({(r.stdout + r.stderr).strip()[-120:]})')
+            time.sleep(3.0)
     if check and r.returncode:
         raise SystemExit(f'preset_send.py {" ".join(args)} failed:\n{(r.stdout + r.stderr).strip()[-600:]}')
     return r.stdout.strip()
 
 
-def measure(slot, models, seconds, device, save=None):
+def chain(models, values=None, noise=True):
+    """The blocks of a test preset: Probe (Noise, or silent), the models (values: a list a model, None for its
+    defaults), Probe (Load)."""
+    values = values or [None] * len(models)
+    blocks = [dict(pos=1, model=PROBE_MODEL, on=True, values=[NOISE, NOISE_LEVEL if noise else 0.0])]
+    for k, (m, v) in enumerate(zip(models, values)):
+        blocks.append(dict(pos=k + 2, model=m, on=True, **({'values': v} if v is not None else {})))
+    blocks.append(dict(pos=len(models) + 2, model=PROBE_MODEL, on=True, values=[LOAD, LEVEL]))
+    return blocks
+
+
+def corner_values(params, point, seed):
+    """A model's knob values for a sweep point (None: its defaults)."""
+    import random
+    if point in ('silent', 'noise'):
+        return None
+    r = random.Random(f'{seed}:{point}')
+    out = []
+    for p in params:
+        lo, hi = p['min'], p['max']
+        if p['type'] == 1:
+            out.append(bool(point == 'max') if point in ('max', 'min') else r.random() < 0.5)
+        elif p['type'] == 2:
+            out.append(hi if point == 'max' else lo if point == 'min' else r.randint(int(lo), int(hi)))
+        else:
+            out.append(hi if point == 'max' else lo if point == 'min' else r.uniform(lo, hi))
+    return out
+
+
+def measure(slot, models, seconds, device, save=None, noise=True):
     if not os.path.isfile(PROBE_IMAGE):
-        sys.exit(f'dsp_load.py: {os.path.relpath(PROBE_IMAGE, ROOT)} not found: python build.py full -- --hostprobe')
-    if len(models) > 8:
-        sys.exit('dsp_load.py: at most 8 models (the Probe takes the ninth place on the main path)')
+        sys.exit(f'dsp_load.py: {os.path.relpath(PROBE_IMAGE, ROOT)} not found: python build.py full -- --dsprig')
+    if len(models) > 7:
+        sys.exit('dsp_load.py: at most 7 models (the two Probes take the other places on the main path)')
     cur = ps('current').split()
     back_to = cur[1] if len(cur) > 1 else None
     tmp = tempfile.mkdtemp(prefix='dsp_load-')
     backup = os.path.join(tmp, 'backup')
     print(ps('read', slot, backup))
     old_name = json.load(open(backup + '.json')).get('name') or 'New Preset'
-    blocks = [dict(pos=k + 1, model=m, on=True) for k, m in enumerate(models)]
-    blocks.append(dict(pos=len(models) + 1, model=PROBE_MODEL, on=True, values=[0.5, LOAD, LEVEL]))
-    spec = dict(name='DSP Load Test', split=1, merge=10, blocks=blocks)
+    spec = dict(name='DSP Load Test', split=1, merge=10, blocks=chain(models, noise=noise))
     sp = os.path.join(tmp, 'spec.json')
     json.dump(spec, open(sp, 'w'))
     try:
@@ -240,14 +317,16 @@ def sweep_models(categories=None):
     return out
 
 
-def sweep(slot, seconds, device, outfile, categories=None, start=0, limit=None, base_every=25, only=None):
-    """Each model alone with the Probe after it, in SLOT (backed up first, put back at the end); a line of JSON a
+def sweep(slot, seconds, device, outfile, categories=None, start=0, limit=None, base_every=25, only=None, points=POINTS):
+    """Each model alone between the Probes, at each of `points`, in SLOT (backed up first, put back at the end); a line of JSON a
     result in OUTFILE. Stops when the base gives no frames after three silent models in a row."""
     models = sweep_models(categories)[start:]
     if only:
         models = [m for m in models if m[0] in only]
     if limit:
         models = models[:limit]
+    import preset_send as ps_
+    table = ps_.model_table(PROBE_IMAGE)[0]
     tmp = tempfile.mkdtemp(prefix='dsp_load-')
     backup = os.path.join(tmp, 'backup')
     print(ps('read', slot, backup))
@@ -256,11 +335,9 @@ def sweep(slot, seconds, device, outfile, categories=None, start=0, limit=None, 
     fh = open(outfile, 'a')
     quiet = lambda *a: None
 
-    def one(blocks_models, label):
-        blocks = [dict(pos=k + 1, model=m, on=True) for k, m in enumerate(blocks_models)]
-        blocks.append(dict(pos=len(blocks_models) + 1, model=PROBE_MODEL, on=True, values=[0.5, LOAD, LEVEL]))
+    def one(blocks_models, label, values=None, noise=True):
         sp = os.path.join(tmp, 'spec.json')
-        json.dump(dict(name='DSP Load Test', split=1, merge=10, blocks=blocks), open(sp, 'w'))
+        json.dump(dict(name='DSP Load Test', split=1, merge=10, blocks=chain(blocks_models, values, noise)), open(sp, 'w'))
         err = None
         for attempt in range(3):                          # a stray USB notification can upset one request
             r = subprocess.run([PY, os.path.join(HERE, 'preset_send.py'), 'build', slot, sp, '--image', PROBE_IMAGE],
@@ -292,16 +369,18 @@ def sweep(slot, seconds, device, outfile, categories=None, start=0, limit=None, 
         if not b.get('frames'):
             raise SystemExit('the base gave no frames: is the unit\'s output audible to the microphone?')
         for k, (name, disp, cat) in enumerate(models):
-            rec = one([name], name)
-            rec.update(display=disp, category=cat)
-            fh.write(json.dumps(rec) + '\n'); fh.flush()
+            for point in points:
+                vals = corner_values(table[name]['params'], point, name)
+                rec = one([name], name, [vals], noise=point != 'silent')
+                rec.update(display=disp, category=cat, point=point, **({'values': vals} if vals is not None else {}))
+                fh.write(json.dumps(rec) + '\n'); fh.flush()
+                lo = rec.get('load') or []
+                print(f'{k + start:4d} {cat:11} {disp or name:24} {point:6} ' +
+                      (f'error: {rec["error"][:80]}' if 'error' in rec else
+                       f'load {np.median(lo):5.1f}% peak {max(rec["peak"]):5.1f}% ({rec["frames"]} frames)' if lo else 'no frames'),
+                      flush=True)
+                silent = silent + 1 if ('error' not in rec and not lo) else 0
             done += 1
-            lo = rec.get('load') or []
-            print(f'{k + start:4d} {cat:11} {disp or name:24} ' +
-                  (f'error: {rec["error"][:80]}' if 'error' in rec else
-                   f'load {np.median(lo):5.1f}% peak {max(rec["peak"]):5.1f}% ({rec["frames"]} frames)' if lo else 'no frames'),
-                  flush=True)
-            silent = silent + 1 if ('error' not in rec and not lo) else 0
             if silent >= 3 or (done % base_every == 0):
                 for attempt in range(3):
                     b = base()
@@ -319,7 +398,7 @@ def sweep(slot, seconds, device, outfile, categories=None, start=0, limit=None, 
             print(ps('load', '1A', check=False))
         except SystemExit as e:
             print(f'COULD NOT RESTORE {slot}: {e} (backup kept at {backup}.bin)')
-    print(f'{done} models measured; results in {outfile}')
+    print(f'{done} models measured ({len(points)} point{"s" if len(points) > 1 else ""} each); results in {outfile}')
 
 
 def selftest():
@@ -334,7 +413,7 @@ def selftest():
     ref.lib.hostprobe_set_idle(st, ctypes.c_uint32(idle))
     n = 16 * (((LPILOT + 32 * LNWORDS + 10) * LSYM * 5) // 16)
     out = np.zeros(n)
-    kn = dict(time=0.5, mode=LOAD, level=0.25)
+    kn = dict(time=0.5, mode=LOAD, level=0.25)   # the C reference keeps Time; the rig's knobs are Mode and Level
     for b in range(0, n, 16):
         y = ref.process(st, kn, [0.0] * 16)
         out[b:b + 16] = [f32(v) for v in y]
@@ -368,14 +447,18 @@ def main():
     if cmd == 'listen':
         listen(seconds, device, save)
     elif cmd == 'measure' and a:
-        measure(a[0], a[1:], seconds, device, save)
+        silent = '--silent' in a
+        a = [x for x in a if x != '--silent']
+        measure(a[0], a[1:], seconds, device, save, noise=not silent)
     elif cmd == 'sweep' and a:
         cats = opt(a, '--categories')
         start, limit = opt(a, '--start', int, 0), opt(a, '--limit', int)
         only = opt(a, '--only')
+        corners = '--corners' in a
+        a = [x for x in a if x != '--corners']
         outfile = opt(a, '--out', str, os.path.join(ROOT, 'build', 'dsp_load', time.strftime('sweep-%Y%m%d-%H%M.jsonl')))
         sweep(a[0], seconds, device, outfile, cats.split(',') if cats else None, start, limit,
-              only=set(only.split(',')) if only else None)
+              only=set(only.split(',')) if only else None, points=CORNERS if corners else POINTS)
     elif cmd == 'models':
         for k, (n, d, c) in enumerate(sweep_models()):
             print(f'{k:4d} {c:11} {n:40} {d}')

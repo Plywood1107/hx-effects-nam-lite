@@ -5,7 +5,7 @@
 
 static const FxParamDesc PARAMS[HP_NPARAMS] = {
     { "time",  "Time",  FX_CONTINUOUS, 0.1f, 4.0f, 0.5f, "s (the host's synced Time; not used)", "immediate" },
-    { "mode",  "Mode",  FX_INTEGER,    0.0f, 2.0f, 0.0f, "0 Report (the data burst), 1 Pass (the input), 2 Load (the idle word, long symbols)", "immediate" },
+    { "mode",  "Mode",  FX_INTEGER,    0.0f, 3.0f, 0.0f, "0 Report (the data burst), 1 Pass (the input), 2 Load (the idle word, long symbols), 3 Noise (white noise at Level)", "immediate" },
     { "level", "Level", FX_CONTINUOUS, 0.0f, 1.0f, 0.25f, "x: the burst's peak (shown as %)", "immediate" },
 };
 
@@ -155,6 +155,14 @@ static void process(void *state, const FxParams *p, const float *in, float *out,
                     s->sidx = 0;
                     s->frames++;
                 }
+            }
+            if (mode == HP_NOISE) {
+                uint32_t r = s->rnd ? s->rnd : HOSTPROBE_SEED;
+                r ^= r << 13;                   /* xorshift32 */
+                r ^= r >> 17;
+                r ^= r << 5;
+                s->rnd = r;
+                v = ((float)(r >> 8) * 1.1920928955078125e-07f - 1.0f) * level;   /* [-1, 1) exactly, x Level */
             }
             y[k] = mode == HP_PASS ? xin : v;
         }

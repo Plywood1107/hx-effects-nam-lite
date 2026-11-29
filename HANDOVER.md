@@ -748,6 +748,35 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   Measuring an overlay alone needs a resident probe.
 - Afterwards the Real Names full build (09cc4345) was flashed back: booted.
 
+## 2026-11-29: the measuring rig, Phase 0 (branch `dsp-rig`; plan: docs/dsp-optimisation-plan.md)
+
+- **Image**: `python build.py full -- --dsprig` -> `..._DspRig.hxf` (29e4aa20, verified ALL OK). The Probe kernel is
+  resident in Geiger's place (Distortion > Mono > "Probe", `HD2_DistMegaphoneMono`; Geiger is left out), so it causes
+  no overlay swap. New Mode 3 Noise: xorshift32 white noise at Level, input ignored (C test and kernel check cover it).
+  Each test preset is Probe (Noise 0.25) -> block -> Probe (Load). `verify_all` reads the manifest's `first` kernel.
+- **dsp_load.py**: `--corners` (silent, noise, all max, all min, two seeded random sets from Entry 3's knob list);
+  `--silent`; preset_send calls retried (a garbled USB answer, "unexpected notification service answer", came about
+  once an hour and once left 3D unrestored before the retry); both decoders run and a frame failing its checksum has
+  up to 3 of its 10 least certain bits mended (4 frames of 9 -> 8 in the same recording); frame 1's "lowest" is
+  ignored (it covers the preset loading, ~85 %, and was most of the first sweep's "peak").
+- **Calibration**: base (two Probes) 18.6-18.7 % all night (the second block adds ~2.6 %, noise or not); one NAM
+  +27.5 %, two +27.5 % each, as before.
+- **Noise sweep** (`build/dsp_load/sweep-noise.jsonl`, 679 of 682): with a signal, Feedbacker 5 -> 21 %, the Poly
+  family ~30 -> 35-38 %; everything else as unplugged (median change 0.0). Steady peaks sit 0.15 points over the mean.
+- **Corners** (`sweep-corners.jsonl`, 31 models): knobs move little: Poly Sustain +2.4, 80A Flanger +2.6, Industrial
+  Fuzz +1.4, Fullerton Jump +1.1, the rest under 1. NAM at "max" reads 2.5 % (a knob that bypasses it).
+- **Overlays alone**: 3.9-4.6 % (Drum Chapel 8.8). **Pairs** (steady): Ottobit x2 +8.2 (no swap); Ottobit + Doom Chug
+  +41.9, + Pure Whitey +45.8, Puggy + Ottobit +44.4, Doom Chug + Drum Chapel +54.0, Greasy + Bethblahem +38.7. So
+  a swapping pair costs 30-45 points more than the two kernels: Phase 1 stands.
+- **BUG, Industrial Fuzz**: its stock graph (mono and stereo) uses primitive 0x0833, the one Bethblahem's kernel
+  takes over (stock: Industrial Fuzz is that primitive's only user; no other kernel primitive of ours has a stock
+  user). So in every build with Bethblahem, part of Industrial Fuzz runs Bethblahem's kernel; the first sweep's 42/49 %
+  was that overlay swapping against the old Probe. With the resident Probe it reads 9-11 / 17 %, i.e. about its
+  charge (13 / 23). Fix: move Bethblahem to a primitive with no stock user, and add a verify check that no stock graph
+  uses a kernel's primitive. This replaces plan Phase 2.1.
+- **Still no frames**: Killer Z, Bronze Master, 3 OSC Synth, at every corner: the recording has no Probe tones at all
+  (-45 dBFS at 2 kHz), so the path is muted or the DSP stops with them loaded. Needs a look at the unit's screen.
+
 ## Don'ts
 
 - Don't change the MD5 check to force another firmware through; every offset above is for 3.80.0.

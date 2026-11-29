@@ -71,9 +71,10 @@ a time through the core, which stalls on every DDR2 read.
 
 ## Phase 2: fairer block costs
 
-1. **Safety fix first, on its own**: raise Industrial Fuzz's charge (mono and stereo) to what it measures, once Phase 0
-   confirms the reading with a signal. This goes into the default build, since it only refuses presets that would
-   overload the DSP.
+1. **Bug fix first, on its own** (Phase 0 found it; HANDOVER 2026-11-29): Industrial Fuzz isn't under-charged. Its
+   stock graph uses primitive 0x0833, which Bethblahem's kernel takes over, so it runs part of Bethblahem. Move
+   Bethblahem to a primitive no stock graph uses, add that rule to `verify_all` for every kernel, and check that
+   Industrial Fuzz then sounds and measures as stock (9-11 % mono, 17 % stereo). This goes into the default build.
 2. **The rule.** New charge = worst measured cycles (Phase 0, noise and corners) x (1 + margin) / cycles per unit, with
    the cycles per unit and margin fitted to Line 6's own charges so a full preset keeps today's ~14 % of headroom.
    Only lower a charge where the gap is large (say more than 5 points), and never below the worst point plus margin.

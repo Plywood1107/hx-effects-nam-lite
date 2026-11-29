@@ -32,6 +32,10 @@ and Geiger alone, build/HX_Effects_v3.80.0_All.hxf.
   ...,ottobit,syntax        Syntax instead of Doom Chug, on the same Pocket Fuzz slot (dropped: knob turns
                             locked the unit's interface beside Geiger or Ottobit).
   --meter                   the overlays report their cycle cost by sound (diagnostic image).
+  --dsprig                  the host probe resident in Geiger's place (Distortion > Mono > "Probe", Geiger's
+                            primitive; Geiger is left out), every other effect as usual: tools/dsp_load.py's image,
+                            so the overlays can be measured with no swap the Probe causes (diagnostic image;
+                            build.py full -- --dsprig).
   --hostprobe               the host probe (effects/hostprobe) in Drum Chapel's place, on the same host (the mono
                             Ratchet, Delay > Mono > "Probe"), its graph member asking for 0x10000 SDRAM words:
                             it reports the instance struct, an SDRAM memory test and an input meter as a data burst
@@ -199,8 +203,12 @@ DRUMCHAPEL_PARAMS = (   # slot 1 is Time with the tempo-sync pair (sync_knob_par
     (9, 13, 'HD2_AmpLine6Clarity', 'ChVol', 'Level', 'Level', 'percent', (0.0, 1.0), 0.5),
 )
 assert len(DRUMCHAPEL_GROOVES) == 13 and len(DRUMCHAPEL_KITS) == 7
+HOSTPROBE_RIG_PARAMS = (    # --dsprig: the Probe resident on Geiger's host (no tempo sync); the kernel reads words 6 and 13
+    (1, 6,  'HD2_DelayMultiPassMono', 'Pattern', 'Mode', 'Mode', LIST, {0: 'Report', 1: 'Pass', 2: 'Load', 3: 'Noise'}, 0),
+    (2, 13, 'HD2_AmpLine6Clarity', 'ChVol', 'Level', 'Level', 'percent', (0.0, 1.0), 0.25),
+)
 HOSTPROBE_PARAMS = (    # slot 1 is Time with the tempo-sync pair, as Drum Chapel's (unused); the kernel reads words 6 and 13
-    (2, 6,  'HD2_DelayMultiPassMono', 'Pattern', 'Mode', 'Mode', LIST, {0: 'Report', 1: 'Pass', 2: 'Load'}, 0),
+    (2, 6,  'HD2_DelayMultiPassMono', 'Pattern', 'Mode', 'Mode', LIST, {0: 'Report', 1: 'Pass', 2: 'Load', 3: 'Noise'}, 0),
     (3, 13, 'HD2_AmpLine6Clarity', 'ChVol', 'Level', 'Level', 'percent', (0.0, 1.0), 0.25),
 )
 PUREWHITEY_PARAMS = (  # the kernel reads words 5..11 and 13 (effects/purewhitey/sharc); one slot, a 4,096-word ring in DDR2
@@ -253,6 +261,10 @@ EFFECTS = {
                       sdram=0x10000),   # = hostprobe.h HOSTPROBE_SDR_REQ; worst 987 cycles in ssim
     'purewhitey': dict(takeover='HD2_DistTycoctaviaFuzzMono', name='HD2_DistPureWhitey', display='Pure Whitey', cost=700, prim=0x2AAC,
                        params=PUREWHITEY_PARAMS, entry='OVL_ENTRY_PUREWHITEY'),   # worst 2,547 cycles in ssim; ring in DDR2
+    # --dsprig: the host probe resident in Geiger's place (Block 3, no overlay swap), so it can measure the overlays;
+    # two instances (Noise before a block, Load after it) cost no swap either
+    'rigprobe': dict(takeover=GEIGER_TAKEOVER, name='HD2_DistRigProbe', display='Probe', cost=300, prim=GEIGER_PRIM,
+                     params=HOSTPROBE_RIG_PARAMS, entry='HOSTPROBE_ENTRY', module='hostprobe', sdram=0x10000),
     # --probe: a diagnostic on Geiger's host instead of Geiger (effects/probe/sharc/probe_kernel.asm)
     'probe': dict(takeover=GEIGER_TAKEOVER, name='HD2_DistProbe', display='Probe', cost=300, prim=GEIGER_PRIM,
                   params=GEIGER_PARAMS, entry='PROBE_ENTRY'),
@@ -299,7 +311,7 @@ class Kernel:
             self._asm = m.SPEC.assemble
             self._check = lambda sec, pl: m.check(sec, pl)
         else:
-            m = __import__(f'{key}_kernel')
+            m = __import__(f"{EFFECTS.get(key, {}).get('module', key)}_kernel")
             self.places = m.SPEC.places
             self._asm = m.SPEC.assemble
             self._check = lambda sec, pl: m.check(sec, pl)
@@ -513,7 +525,7 @@ def main():
         if 'drumchapel' not in extras:
             sys.exit('build_all.py: --hostprobe takes Drum Chapel\'s place, and this set has no Drum Chapel')
         extras = ['hostprobe' if k == 'drumchapel' else k for k in extras]
-    known = [k for k in EFFECTS if k not in ('geiger', 'probe')]
+    known = [k for k in EFFECTS if k not in ('geiger', 'probe', 'rigprobe')]
     if any(k not in known for k in extras) or len(set(extras)) != len(extras) or ('corrupt' in extras and 'commander' not in extras) \
             or sum(EFFECTS[k]['takeover'] == t for k in extras for t in {EFFECTS[x]['takeover'] for x in extras}) != len(extras):
         sys.exit('build_all.py: --with takes none or a list of ' + ', '.join(known) + ' (corrupt needs commander; one effect per host)')
@@ -522,7 +534,10 @@ def main():
     overlay = bool(overlays)
     if probe and extras:
         sys.exit('build_all.py: --probe goes alone')
-    first = 'probe' if probe else 'geiger'
+    rig = '--dsprig' in argv                             # the Probe resident in Geiger's place
+    if rig and (probe or '--hostprobe' in argv):
+        sys.exit('build_all.py: --dsprig goes without --probe and --hostprobe')
+    first = 'probe' if probe else 'rigprobe' if rig else 'geiger'
     fx = [first] + extras                                # the models after NAM and Click
     # the Block 3 kernels after NAM, in packing order: Commander and Corrupt together share one kernel
     blocks = [first] + (['commander_corrupt'] if 'corrupt' in extras else [k for k in extras[:1] if k not in OVERLAYS])
@@ -541,7 +556,7 @@ def main():
         sys.exit('build_all.py: --nam-host takes ' + ' or '.join(NAM_HOSTS))
     nam_host = NAM_HOSTS[host_arg]
     nam_takeover = nam_host or be.TAKEOVER
-    suffix = '_Probe' if probe else ''.join('_' + k.capitalize() for k in extras) + ('_Meter' if meter else '') + \
+    suffix = '_Probe' if probe else ''.join('_' + k.capitalize() for k in extras) + ('_Meter' if meter else '') + ('_DspRig' if rig else '') + \
         ('' if nam_host else '_NamIR')
     out = os.path.abspath(argv[argv.index('-o') + 1]) if '-o' in argv else \
         os.path.join(HERE, 'build', f'HX_Effects_v3.80.0_All{suffix}.hxf')
@@ -820,6 +835,8 @@ def main():
                            data=list(placed[k][1]), dsp_cost=EFFECTS[k]['cost'], **({'kernel': b} if b != k else {}))
     if extras:
         manifest['extras'] = extras
+    if first != 'geiger':
+        manifest['first'] = first
     if overlay:
         manifest['overlay'] = dict(ovl, meter=meter, ring0=ring0, rings=rings, curves=geiger_kernel.EXT_CURVES,
                                    **({'grooves': dict(bank=dc_at, words=len(dc_bank), families=OVL_MODS['drumchapel'].families()),

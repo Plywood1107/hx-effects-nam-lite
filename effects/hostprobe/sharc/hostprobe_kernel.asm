@@ -8,7 +8,7 @@
 // in one of NSLOTS claimed slots. The one other write: the memory test's two words in the instance's SDRAM block,
 // only when DM(2, I3) words 6 and 7 describe a block of the size the graph asked for (hostprobe.h).
 //
-// Knob words: DM(6) Mode (int 0..2: Report, Pass, Load), DM(13) Level 0..1. (DM(5), the synced Time, is not read.)
+// Knob words: DM(6) Mode (int 0..3: Report, Pass, Load, Noise), DM(13) Level 0..1. (DM(5), the synced Time, is not read.)
 // Read only, outside the instance: DM(IDLE_ADDR), the DSP's idle word, each call (its lowest this frame in ST_IDLEMIN).
 // Registers in the transmitter loop: R10 the symbol's sample, R11 the symbol, R12 the sine phase, R13 its step,
 // F14 Level, R15 the samples left (Mode is in the slot, ST_MODE); latch (CALL) uses R0-R9 and I4 only.
@@ -108,7 +108,7 @@ c_have:
     R14 = DM(6, I0);                    // Mode, kept in the slot (the loop has no register left for it)
     R8 = 0;
     R14 = MAX(R14, R8);
-    R8 = 2;
+    R8 = 3;
     R14 = MIN(R14, R8);
     DM(ST_MODE, I3) = R14;
     F14 = DM(13, I0);                   // Level
@@ -240,11 +240,35 @@ t_pos:
     R8 = R8 + 1;
     DM(ST_FRAMES, I3) = R8;
 t_out:
-    R8 = DM(ST_MODE, I3);               // Pass (1) only
+    R8 = DM(ST_MODE, I3);               // Pass (1): the input; Noise (3): white noise
     R0 = 1;
     COMP(R8, R0);
-    IF NE JUMP t_w;
+    IF NE JUMP t_noise;
     F7 = F6;
+    JUMP t_w;
+t_noise:
+    R0 = 3;
+    COMP(R8, R0);
+    IF NE JUMP t_w;
+    R8 = DM(ST_RND, I3);
+    R8 = PASS R8;
+    IF NE JUMP t_rnd;
+    R8 = SEED;                          // not seeded yet
+t_rnd:
+    R0 = LSHIFT R8 BY 13;               // xorshift32
+    R8 = R8 XOR R0;
+    R0 = LSHIFT R8 BY -17;
+    R8 = R8 XOR R0;
+    R0 = LSHIFT R8 BY 5;
+    R8 = R8 XOR R0;
+    DM(ST_RND, I3) = R8;
+    R0 = LSHIFT R8 BY -8;               // bits 31..8: below 2^24, so FLOAT is exact
+    F7 = FLOAT R0;
+    F0 = 1.1920928955078125e-07;        // 2^-23
+    F7 = F7 * F0;
+    F0 = 1.0;
+    F7 = F7 - F0;                       // [-1, 1), exact
+    F7 = F7 * F14;                      // x Level
 t_w:
     DM(I2, 1) = F7;
     R15 = R15 - 1;
