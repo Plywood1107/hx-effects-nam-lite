@@ -311,6 +311,35 @@ for a in range(lo, hi):
         used.setdefault((0xE0000, byte), set()).add('NAM')
 shared = [k for k, v in used.items() if len(v) > 1]
 check(not shared, f'no byte of internal memory used by two kernels ({len(used)} bytes in use)')
+
+
+def stock_prim_users(img, prims):
+    """{primitive: stock models whose graph uses it}, from every model's Entry 4 blob: its nodes, and the composites
+    they name expanded to leaf primitives. A model blob can name a primitive directly, not only through Blob 0 (how
+    Industrial Fuzz names 0x0833, which Bethblahem's kernel took over until 2026-11-29)."""
+    import entry4_blob as e4b
+    e4 = pa.get_entry_swapped(img, 4)
+    w4 = struct.unpack('<%dI' % (len(e4) // 4), e4)
+    b0 = e4b.blob(w4, 0)
+    out = {p: set() for p in prims}
+    for m in pa.parse_entry3_full(pa.get_entry_swapped(img, 3))['models']:
+        for _, t, _, _ in e4b.nodes(e4b.blob(w4, m['blob_index'])):
+            for p in (e4b.expand_composite_primitives(b0, t) if 0x600000 <= t < 0x601000 else [t]):
+                if p in out:
+                    out[p].add(m['name'])
+    return out
+
+
+kprims = sorted({prim for _, _, _, prim in owners})
+users = stock_prim_users(stock, kprims)
+clash = {f'{p:#06x}': sorted(v) for p, v in users.items() if v}
+check(not clash, f'no stock model\'s graph uses a kernel\'s primitive ({", ".join(f"{p:#x}" for p in kprims)})'
+      + (f': {clash}' if clash else ''))
+srec = {p: pa.sharc_prim_record(entry(stock, 2), p) for p in pa.sharc_prim_table(entry(stock, 2))[0]}
+for p in kprims:                                      # a routine shared with a used primitive: noted, not a failure
+    near = sorted(q for q, r in srec.items() if q != p and r[5] == srec[p][5])
+    if near:
+        print(f'  --   primitive {p:#06x} shares its routine word with {", ".join(f"{q:#x}" for q in near)}')
 D = pa.EFFECTS_DSP
 check(aw[D.BLOB0_SIZE[1]] == man['blob0_words'] and (aw[D.HEAP6_WORDS[0]], aw[D.HEAP6_WORDS[1]]) == D.HEAP6_MOVED,
       f'Blob 0 buffer size word {aw[D.BLOB0_SIZE[1]]:#x}, Heap 6 moved to {aw[D.HEAP6_WORDS[0]]:#x}')

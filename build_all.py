@@ -239,7 +239,7 @@ EFFECTS = {
     'doomchug': dict(takeover='HD2_DistPocketFuzzMono', name='HD2_DistDoomChug', display='Doom Chug', cost=500, prim=0x238F,
                      params=DOOMCHUG_PARAMS, entry='OVL_ENTRY_DOOMCHUG'),
     # the new overlays (2026-11-17), each on a host the user chose, mono version only
-    'bethblahem': dict(takeover='HD2_PitchTwinHarmonyMono', name='HD2_PitchBethblahem', display='Bethblahem', cost=700, prim=0x0833,
+    'bethblahem': dict(takeover='HD2_PitchTwinHarmonyMono', name='HD2_PitchBethblahem', display='Bethblahem', cost=700, prim=0x0105,   # not 0x0833: Industrial Fuzz's graph uses it (2026-11-29)
                        params=BETHBLAHEM_PARAMS, entry='OVL_ENTRY_BETHBLAHEM'),   # measured worst 3,535 cycles in ssim
     'puggy': dict(takeover='HD2_DelaySweepEchoMono', name='HD2_DelayPuggyPuncher', display='Puggy Puncher', cost=700, prim=0x045E,
                   params=PUGGY_PARAMS, entry='OVL_ENTRY_PUGGY', sync=True),   # tempo-synced like Click; worst 2,627 cycles in ssim

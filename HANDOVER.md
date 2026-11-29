@@ -496,7 +496,7 @@ SHARC kernel checked bit for bit in ssim (effects/<dir>, `make -C effects test`,
 | Pure Whitey | purewhitey | Tycoctavia Fuzz | 0x2aac | 421 / 151 / 2,547 | Mandala-style sampler, 8 modes; 1 slot; 4,096-word ring (16-bit pairs at 24 kHz = 0.34 s) in DDR2 |
 | Greasy Strangler | greasy | Boctaver | 0x2ab6 | 398 / 128 / 2,788 | Corrupt's tracker + Doom Chug's drone; holds the last note |
 | Drum Chapel | drumchapel | Ratchet (tempo sync) | 0x23ac | 515 / 452 / 6,821 | Click's timing; Classic (20 patterns) + 11 converted groove families, 4 voices, 7 kits (Boom, Punch, Tick, Bit, Doom, Eighty, Acoustic: sampled kick and snare); was 451 / 398 / 6,620 before Acoustic, 409 / 296 / 5,345 before the grooves |
-| Bethblahem | bethblahem | Twin Harmony | 0x0833 | 399 / 80 / 3,535 | low theremin, Octave 0..-4, Growl, Sub; 6 Hz high-pass + limiter |
+| Bethblahem | bethblahem | Twin Harmony | 0x0105 (0x0833 until 2026-11-29) | 399 / 80 / 3,535 | low theremin, Octave 0..-4, Growl, Sub; 6 Hz high-pass + limiter |
 | Puggy Puncher | puggy | Sweep Echo (tempo sync) | 0x045e | 377 / 133 / 2,627 | slot-machine glitch per step; Seed repeats a bar |
 
 Build changes (build_all.py): `--with` takes any set (corrupt needs commander, one effect per host); OVERLAYS lists
@@ -624,11 +624,12 @@ swap per call, and Acoustic's output, which can reach about 2 x Level where kick
 - **The cause:** Drum Chapel hooked primitive 0x23ac. In stock, 0x23ac and 0x23ab are two modes of one routine
   (same shared function 0x60c08d); 0x23ab is used only by Nonlinear (sub-composite 0x6000c3). Replacing 0x23ac's
   record broke 0x23ab's use at run time (mechanism not traced). Only 8 unused primitives share no code with a used
-  one: 0x87, 0x104, 0x105, 0x20f, 0x261a, 0x271d, 0x2aa8/0x2aaa (the last two used by the root graph). Drum Chapel now
+  one: 0x87, 0x104, 0x105, 0x20f, 0x261a, 0x271d, 0x2aa8/0x2aaa (the last two used by the root graph; and see
+  2026-11-29: model blobs use 0x20f and 0x271d, and 0x87 shares 0x271d's routine). Drum Chapel now
   uses **0x104**. Image MD5 f18a5714defd3a6c43472d753e2fffde, verified ALL OK; on the unit 2026-11-27: Nonlinear
   alone, Drum Chapel alone and both together play. web/recipe-full.bin regenerated from it (applies to that MD5).
 - **Still to check:** our other hooks also share routines with stock ones (Click and Geiger with 0x102/0x127, Puggy
-  with 0x216, Bethblahem with 0x832, Corrupt with 0x814, Ottobit with 0x23aa, Greasy with 0x225); no problem seen,
+  with 0x216, Bethblahem with 0x832 (moved to 0x105 on 2026-11-29), Corrupt with 0x814, Ottobit with 0x23aa, Greasy with 0x225); no problem seen,
   but the stock blocks using those routines should be tried with nothing else in the preset.
 ## 2026-11-27: input calibration, documentation only (branch `input-calibration`)
 
@@ -776,6 +777,20 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   uses a kernel's primitive. This replaces plan Phase 2.1.
 - **Still no frames**: Killer Z, Bronze Master, 3 OSC Synth, at every corner: the recording has no Probe tones at all
   (-45 dBFS at 2 kHz), so the path is muted or the DSP stops with them loaded. Needs a look at the unit's screen.
+
+## 2026-11-29: Industrial Fuzz fixed (branch `bethblahem-prim`; plan Phase 2.1)
+
+- **Fix**: Bethblahem's kernel now hooks primitive **0x0105** (was 0x0833). Re-checked against every model blob, not
+  only Blob 0: of the 2026-11-27 list of free primitives, 0x20f is used by the wahs and 0x271d by the tuner, and 0x87
+  shares its routine word with 0x271d. 0x105 and 0x261a have no user and share nothing; 0x261a is still free.
+- **New verify_all check** (`stock_prim_users`): walks every Entry 3 model's Entry 4 blob, expands composites, and fails
+  if any stock model's graph uses a kernel's primitive. It fails on the old DspRig manifest (naming both Industrial
+  Fuzz models) and passes on the new build. It also prints, as information, a kernel primitive sharing its routine
+  word with a stock one (only 0x045e, Puggy, with 0x216).
+- **Image**: Real Names full build, MD5 2b798170f68873ab622614faad3614bc, verified ALL OK, flashed and booted. On the
+  unit 2026-11-29: Industrial Fuzz mono and stereo sound like stock, Bethblahem plays alone and with Greasy Strangler.
+- **Still to do**: regenerate web/recipe-full.bin and recipe-full-names.bin from the fixed image; other builds with
+  Bethblahem carry the bug until rebuilt.
 
 ## Don'ts
 
