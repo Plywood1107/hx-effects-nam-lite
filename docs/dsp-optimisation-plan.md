@@ -70,6 +70,12 @@ Phase 2's heavy-preset test.
    stock graph uses primitive 0x0833, which Bethblahem's kernel takes over, so it runs part of Bethblahem. Move
    Bethblahem to a primitive no stock graph uses, add that rule to `verify_all` for every kernel, and check that
    Industrial Fuzz then sounds and measures as stock (9-11 % mono, 17 % stereo). This goes into the default build.
+**Outcome of 2.2 (2026-11-29, HANDOVER "Phase 2, fairer block costs")**: with a signal, the worst measured load is
+0.70 x Line 6's charge (r = 0.97, 415 models), and the rule below lowers only six models (Tone Sovereign stereo,
+80A Flanger, Fullerton and Grammatico LG Nrm/Brt) by 5-9 points. The Poly family and Feedbacker are fairly charged
+(the first sweep's figures were unplugged). The user chose to skip 2.3-2.5 and go on to Phase 3; the rule and the
+six-model table are kept for later.
+
 2. **The rule.** New charge = worst measured cycles (Phase 0, noise and corners) x (1 + margin) / cycles per unit, with
    the cycles per unit and margin fitted to Line 6's own charges so a full preset keeps today's ~14 % of headroom.
    Only lower a charge where the gap is large (say more than 5 points), and never below the worst point plus margin.
@@ -82,6 +88,12 @@ Phase 2's heavy-preset test.
    it), recipes, and the builder's DSP total using the same table. README and release notes.
 
 ## Phase 3: profile and speed up NAM A2 Lite
+
+**Stopped 2026-11-29 after step 1** (HANDOVER "Phase 3, NAM speed"): ssim counts 27,925 instructions a steady call
+against ~41,500 cycles on the unit. The convolution is 64 % and already at the core's peak; the rest is mostly
+waiting on DMA, so software trims save under 1 %. The unit's extra ~13,800 cycles are most likely memory stalls
+(4,120 same-block DM/PM instructions a call counted in ssim), unproven. The user stopped here; step 2 (the on-unit
+stage profile) is the way back in. The n_put anomaly fix (15000016) is kept.
 
 NAM is the heaviest block most presets hold (two NAMs are 55 % of the DSP), and it is our code, so savings here
 help the most presets. The rule is the one the kernel already lives by: every instance's output stays bit for bit
@@ -141,8 +153,8 @@ Pick targets by cycles saved times how often the block is used.
 | Phase 0 | `dsp-rig` | flash the probe image; 3D for the sweep; the amp set up at the speaker |
 | Phase 2.1 (Industrial Fuzz, done 2026-11-29) | `bethblahem-prim` | flash and play it |
 | Phase 1 (done 2026-11-29) | `overlay-swap` | flash; play the overlay combinations |
-| Phase 2.2-2.5 | `fair-costs` | approve the cost table; play the heavy presets |
-| Phase 3 | `nam-speed` | flash; listen to NAM captures; nearby for two-NAM presets |
+| Phase 2.2-2.5 (skipped 2026-11-29: six models) | `fair-costs` | approve the cost table; play the heavy presets |
+| Phase 3 (stopped 2026-11-29) | `nam-speed` | flash; listen to NAM captures; nearby for two-NAM presets |
 | Phase 4 | `dsp-opt-port` | flash; play the affected models |
 | Phase 5 | per target | flash each |
 

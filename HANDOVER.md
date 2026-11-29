@@ -841,6 +841,63 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   verified ALL OK; `recipe.py apply` on stock reproduces each). fw-catalog.js regenerated: only the seven overlay
   costs changed. Not deployed yet.
 
+## 2026-11-29: Phase 2, fairer block costs (branch `fair-costs`; analysis only so far)
+
+- **The fit** (sweep-noise.jsonl + sweep-corners.jsonl, resident Probe, each model's worst steady reading over the
+  nearest base; 415 stock models): worst = **0.700 x Line 6's charge** + 0.16 points, r = 0.968 (ratio median 0.73,
+  p90 0.85). Line 6's charges track the load closely once a signal is in.
+- **The rule** (plan 2.2): fair charge = worst / 0.70 (Line 6's own ratio, so a full preset keeps today's headroom),
+  up to the 25 units; lower only where the charge is more than 5 points over that; never raise. Our own kernels and
+  Industrial Fuzz (measured before its fix) left out.
+- **Result: only 6 models qualify**: Tone Sovereign stereo 2850 -> 2200 (38.0 -> 29.3 %), 80A Flanger 1700 -> 1125
+  (22.7 -> 15.0), Fullerton Nrm/Brt 2800 -> 2275 (37.3 -> 30.3), Grammatico LG Nrm 2925 -> 2425 and Brt -> 2450
+  (39.0 -> 32.3/32.7). The Jump channels of both amps are fairly charged.
+- **The Poly family and Feedbacker are fairly charged**: with a signal they read 35.6-38.7 % (Poly) and 21.3 %
+  (Feedbacker), i.e. 51-55 % and 30.5 % by the rule, against charges of 48-53 % and 29.3 %. The first sweep's
+  "over-charged" list came from the unplugged input (pitch tracking idle). So only a faster kernel (Phases 4-5)
+  can give them more room.
+- **Overlay charges are on a tighter rule** than this one: 1.15 x worst (OVL_COST) against 1 / 0.70 = 1.43 x here.
+  On the same rule they would be Drum Chapel 1250, Ottobit 750, Bethblahem/Puggy/Pure Whitey 650, Greasy/Doom Chug
+  600. The user found presets near the limit fine with the tighter ones (2026-11-29).
+
+## 2026-11-29: Phase 3, NAM speed (stopped by the user; ssim profile only)
+
+- **ssim profile** (2 slots, far d >= 17 as the full build; placeholder model; 56 steady calls; prototype script, not
+  yet in nam_multi.py): mean 29,321, worst 32,132 instructions. The convolution (n_conv + its tap loop) is 64 %
+  (~18,800); the rest is DMA bookkeeping and the far taps' copy and patch (pump, fcopy, fc_l, fp_0..2: ~4,900),
+  input (n_in ~600), write-backs (n_putw ~830), the head (~200) and the mix/tone stack (~800). The tap loop already
+  does one multiply a cycle on both PEs (SIMD over sample pairs), the core's peak.
+- **The gap to the unit** (~41,500 cycles, ~12,200 more than ssim counts) is most likely memory stalls ssim does not
+  model. Counted per steady call: **4,120 instructions with a DM and a PM access to the same block** (all Block 3:
+  the near layers' rings and X/HS against the weights; the SHARC Programming Reference: such an instruction stalls);
+  ~4,000 DM reads in Block 2 while the code runs from Block 2 (the far layers' staging; whether this stalls is not
+  established); the staging DMA also lands in the code's block (an ADSP-21367 anomaly describes DMA vs instruction
+  fetch conflicts there); 347 taken jumps/calls/returns (~700 cycles of pipeline refill); 97 DDR2 accesses (~2,000).
+  Together about the gap, but unproven.
+- **Quick test not possible**: more layers in DDR2 (--far-d 7/3/1) needs 50-914 more words a slot than the fixed
+  0x5000-word NAM slots (DDR2 above them holds the overlays' rings and Blob 0).
+- **Long steady state** (100+ calls after a load; the fp_0..2 patch only runs in the first ~75): **27,925**
+  instructions. The DMA side: pump is entered 108 times a call, 72 of them from fwait's poll loop, i.e. waiting.
+- **Software trims made** (user chose this before the on-unit profile; nam_multi_kernel.asm):
+  - `n_put`: the one-instruction loop of 16 (DM read and PM write, both Block 3) is now two instructions x 8, for
+    **anomaly 15000016**; same instruction count. NAM's only such loop (n_ldz and m_silw write PM in Block 1 with no
+    DM access).
+  - `fcopy`: SIMD (PEYEN, M7/M10 = 2), two words an access: ~564 fewer instructions copying. But the far layers are
+    DMA-bound in ssim's model: the poll loop went from 72 to 86 a call, so the steady mean fell only **216 (27,925 ->
+    27,709)**. Reverted: not worth Block 2's last words.
+  - Checks: `nam_multi.py --check` passes for 2 slots (far d 17), 3 slots, and 2 slots with b3 staging (bit for
+    bit). With the fcopy change the code was 1,243 instructions and Block 2 had 2 words free (one more instruction
+    and the layout silently moves staging to Block 3, adding block conflicts: watch for it). With only the n_put
+    fix: 1,240 instructions.
+- **Conclusion**: little is left to trim in software. The convolution is at the core's peak and its prologue and
+  epilogue are needed for bit-exactness (the +0 adds feed the pipelined tap loop). In ssim the remaining waste is
+  ~3,000 instructions of waiting on DMA, and ssim's DMA timing (start 20, 40 a TCB, 2.1 a word) is a guess; the
+  unit's extra ~13,800 cycles are unexplained. Next: plan step 2 (EMUCLK per stage on the unit, via the Probe), then
+  either fewer TCBs per far layer (15 now: one a tap a channel) or a memory re-layout, whichever the numbers favour.
+- **Stopped** (user, 2026-11-29: not worth it for a small saving). Kept: the n_put anomaly fix only, carried to the
+  Phase 4 branch to be flashed and played with Phase 4's first image (not yet run on the unit). The on-unit stage
+  profile is the way back in if NAM's load ever limits presets.
+
 ## Don'ts
 
 - Don't change the MD5 check to force another firmware through; every offset above is for 3.80.0.
