@@ -1367,12 +1367,15 @@ da_ok:
 
 // The 16 words at I3 (DM, step M0 = 1) into the ring B8 (L8 = its length,
 // already set) from offset M8, then its guard (B8 + M11, M11 = the length) =
-// its first word.
+// its first word. Two instructions a loop, not one: anomaly 15000016 (a PM access in a
+// one-instruction loop may be corrupted on a block conflict; X and the rings are both in
+// Block 3). Uses R1 (as before: R1 = L8 below).
 n_put:
     MODIFY(I8, M8);
     F0 = DM(I3, M0);
-    LCNTR = 16, DO n_putw UNTIL LCE;
-n_putw: F0 = DM(I3, M0), PM(I8, M9) = F0;
+    LCNTR = 8, DO n_putw UNTIL LCE;
+      F1 = DM(I3, M0), PM(I8, M9) = F0;
+n_putw: F0 = DM(I3, M0), PM(I8, M9) = F1;
     R1 = L8;
     L8 = 0;
     I8 = B8;

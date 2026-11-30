@@ -24,6 +24,13 @@ Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). That file
 transcribes them from the Analog Devices "SHARC Processor Programming
 Reference".
 
+Bit-exact DSP rewrites (nocaseguy, https://github.com/nocaseguy/hx-stomp-nam-lite,
+branch dsp-opt-patch-list, GPL-3.0-or-later): tools/dsp_opt_port.py,
+tools/dsp_opt_apply.py and tools/dsp_opt_prove.py port the rewrites in his
+tools/dsp_opt/patch.json to the HX Effects. The patch list is read from the
+user's own copy at build time and is not included here; the loader-stream
+reader follows his tools/dsp_opt/apply.py.
+
 Neural Amp Modeler (https://github.com/sdatkinson/neural-amp-modeler,
 MIT licence): src/sharc/nam_a2.asm and tools/sharc/nam_multi_kernel.asm are
 independent implementations of the A2 WaveNet arithmetic, written from the

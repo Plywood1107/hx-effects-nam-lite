@@ -225,7 +225,9 @@ Lite kernel written from scratch in SHARC assembly, the SHARC assembler and cycl
 bit‑exact reference check, the `.hxf`/L6IA container tools, the idea of smuggling a capture's weights through a User
 IR slot, and the whole reverse‑engineering of how the Helix firmware builds a block from its model table, graph
 library and DSP boot stream. The HX Effects port is a few hundred lines of offsets and workarounds on top of that
-foundation; without it there would have been nothing to port. Thank you.
+foundation; without it there would have been nothing to port. Thank you. The faster amp, drive and reverb code in
+the `--dsp-opt` test build is nocaseguy's too: their bit-exact rewrites of the stock DSP routines, carried across to
+the HX Effects' memory layout.
 
 Drum Chapel's Acoustic kit is [Naked Drums](https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums) by
 Wilkinson Audio (CC BY 4.0), converted to SFZ by kinwie. Thank you for making it free.

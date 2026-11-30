@@ -41,6 +41,12 @@ class SimError(Exception):
     pass
 
 
+def sasm_mult_ok(op):
+    """A fixed-point multiply that _fixed_mul models: Rn/MRF/MRB = [MR +/-] Rx * Ry with a valid mode."""
+    hi, dst = op >> 6, op >> 1 & 3
+    return hi in (1, 2, 3) and not (op & 1 and not op >> 3 & 1) and not (hi == 1 and dst == 1)
+
+
 # RECIPS as the ADSP-21469 on the unit gives it (measured with a probe kernel,
 # 2026-10-25; recips_table.json): a seed from a 128-entry table indexed by the top 7 mantissa bits,
 # exponent 253 - e, sign kept; zero or subnormal -> signed infinity, infinity ->
@@ -354,9 +360,46 @@ class Sim:
                                 bool(y & (1 << 11)), bool(y & (1 << 12)), bool(y & (1 << 18)))
 
     # ---------------------------------------------------------- compute
-    def _fix(self, val):
-        iv = int(val) if (self.u[U_MODE1] & TRUNC) else int(round(val))
+    def _fix(self, val, trunc=None):
+        """Float to 32-bit integer as the chip does it: saturated; NaN gives all ones."""
+        if val != val:
+            return -1
+        if math.isinf(val):
+            return (1 << 31) - 1 if val > 0 else -1 << 31
+        if trunc is None:
+            trunc = self.u[U_MODE1] & TRUNC
+        iv = int(val) if trunc else int(round(val))
         return max(-1 << 31, min((1 << 31) - 1, iv))
+
+    def _mr(self, b):
+        r = self.mrb if b else self.mrf
+        return sx((r[2] & 0xFFFF) << 64 | (r[1] & M32) << 32 | (r[0] & M32), 80)
+
+    def _set_mr(self, b, v):
+        r = self.mrb if b else self.mrf
+        v &= (1 << 80) - 1
+        r[0], r[1], r[2] = v & M32, v >> 32 & M32, v >> 64 & 0xFFFF
+
+    def _fixed_mul(self, op, n, x, y):
+        """Rn / MRF / MRB = [MR +/-] Rx * Ry (mod): mod is x signed, y signed, fractional, rounded
+        (op bits 5, 4, 3, 0). A fractional product is shifted left one place. Rn takes MR1 of a fractional
+        result (rounded to nearest, ties to even, when R) and MR0 of an integer one; MR is not changed when the
+        result goes to Rn. No saturation."""
+        hi, dst = op >> 6, op >> 1 & 3
+        xs, ys, frac, rnd = op >> 5 & 1, op >> 4 & 1, op >> 3 & 1, op & 1
+        vx = s32(self.R(x)) if xs else self.R(x)
+        vy = s32(self.R(y)) if ys else self.R(y)
+        p = vx * vy << (1 if frac else 0)
+        acc_b = bool(dst & 1)
+        v = p if hi == 1 else self._mr(acc_b) + (p if hi == 2 else -p)
+        if rnd:
+            low = v & M32
+            v = (v >> 32) + (1 if low > 0x80000000 or (low == 0x80000000 and (v >> 32) & 1) else 0) << 0
+            v <<= 32
+        if (hi == 1 and dst == 0) or (hi > 1 and dst < 2):
+            self.u[n] = ((v >> 32) if frac else v) & M32
+        else:
+            self._set_mr(dst == 3 if hi == 1 else acc_b, v)
 
     def compute1(self, c):
         """One compute operation, with the ALU carry kept as the 21469 keeps it: the carry
@@ -556,6 +599,9 @@ class Sim:
             elif op == 0xA5: self.u[n] = ftz(f2b(fx))
             elif op == 0xBD: self.setF(n, fx * exp2f(max(-127, min(127, s32(ry)))))
             elif op == 0xC1: self.setR(n, ((rx >> 23) & 0xFF) - 127)
+            elif op == 0xAD:                                  # MANT: |mantissa| with the hidden bit, 1.31
+                self.setR(n, (((1 << 23) if (rx >> 23) & 0xFF else 0) | (rx & 0x7FFFFF)) << 8)
+                self.an = False
             elif op == 0xC4:
                 if RECIPS_HW:
                     self.u[n] = recips_hw(rx)
@@ -565,10 +611,10 @@ class Sim:
                     self.setF(n, 0.0 if fx == 0.0 else 1.0 / fx)
             elif op == 0xCA: self.setF(n, float(s32(rx)))
             elif op == 0xC9: self.setR(n, self._fix(fx))
-            elif op == 0xCD: self.setR(n, int(fx))
+            elif op == 0xCD: self.setR(n, self._fix(fx, True))
             elif op == 0xDA: self.setF(n, float(s32(rx)) * exp2f(max(-127, min(127, s32(ry)))))
             elif op == 0xD9: self.setR(n, self._fix(fx * exp2f(max(-127, min(127, s32(ry))))))
-            elif op == 0xDD: self.setR(n, int(fx * exp2f(max(-127, min(127, s32(ry))))))
+            elif op == 0xDD: self.setR(n, self._fix(fx * exp2f(max(-127, min(127, s32(ry)))), True))
             elif op == 0xE0:
                 res = (rx & 0x7FFFFFFF) | (ry & 0x80000000)
                 self.u[n] = res
@@ -589,11 +635,18 @@ class Sim:
                 prod = self.R(x) * self.R(y)
                 self.mrf[0], self.mrf[1], self.mrf[2] = prod & M32, (prod >> 32) & M32, 0
             elif op == 0x70: self.u[n] = (s32(self.R(x)) * s32(self.R(y))) & M32
+            elif op == 0x78:                                  # Rn = Rx * Ry (SSF): 1.31 x 1.31, the high word, truncated
+                self.u[n] = ((s32(self.R(x)) * s32(self.R(y)) << 1) >> 32) & M32
+            elif op == 0x82:                                  # Rn = MRB + Rx * Ry (UUI): the low word; MRB kept
+                acc = (self.mrb[2] & 0xFFFF) << 64 | (self.mrb[1] & M32) << 32 | (self.mrb[0] & M32)
+                self.u[n] = (acc + self.R(x) * self.R(y)) & M32
             elif op == 0xB4:                                  # MRF = MRF + Rx * Ry (SSI): 80 bits
                 acc = (sx(self.mrf[2] & 0xFFFF, 16) << 64) | (self.mrf[1] << 32) | self.mrf[0]
                 acc += s32(self.R(x)) * s32(self.R(y))
                 self.mrf[0], self.mrf[1], self.mrf[2] = acc & M32, (acc >> 32) & M32, (acc >> 64) & 0xFFFF
             elif op == 0x14: self.mrf[0] = self.mrf[1] = self.mrf[2] = 0     # MRF = 0
+            elif op >> 6 in (1, 2, 3) and sasm_mult_ok(op):
+                self._fixed_mul(op, n, x, y)
             else: raise SimError(f"multiplier operation {op:#x} is not modelled")
         else:
             rx, ry = self.R(x), self.R(y)

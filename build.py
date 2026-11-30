@@ -2,7 +2,8 @@
 """One command for each HX Effects build. Each builds the image, then checks it with the repo's verifier;
 only an image that ends "ALL OK" should be flashed.
 
-usage: python3 build.py nam|amps|full [--quick] [--flat-tuner] [--cabs all|none] [--real-names] [-- extra options for the builder]
+usage: python3 build.py nam|amps|full [--quick] [--flat-tuner] [--cabs all|none] [--real-names] [--dsp-opt PATCH.json]
+                         [-- extra options for the builder]
 
   nam    NAM A2 Lite + Click                                   -> build/HX_Effects_v3.80.0_NAM.hxf
   amps   NAM A2 Lite + Click + 111 amps + 112 preamps + 41 cabs -> build/HX_Effects_v3.80.0_NAM_Amps.hxf
@@ -21,6 +22,10 @@ the stock flats.
 --real-names shows every block based on real gear under that gear's name (Mandarin Rocker as "OrangeRockerverb",
 Scream 808 as "Ibanez TS808"; tools/real_names.py, checked: only the names change). Off by default; the file name
 then ends _RealNames. Presets are unaffected: a preset stores its blocks by model, never by name.
+--dsp-opt PATCH.json (a test build, not run on a unit yet) adds nocaseguy's bit-exact DSP rewrites that
+tools/dsp_opt_port.py ports to the HX Effects (43 groups: amps, distortion, shared kernels, ISA reverbs; proven in
+ssim by tools/dsp_opt_prove.py), from his patch list read as data (his repo, branch dsp-opt-patch-list,
+tools/dsp_opt/patch.json; not in this repo). tools/dsp_opt_apply.py checks it; the file name then ends _DspOpt.
 Before the build, build_effects.py and build_click.py make the single NAM and Click images the verifiers
 compare against; --quick skips them when they already exist. Options after -- go to the builder, e.g.
 `python3 build.py full -- --with commander` (fewer effects) or `python3 build.py nam -- --nam-host ir`.
@@ -114,6 +119,13 @@ def main():
             sys.exit('\nbuild.py: the real-names patch FAILED its check: do not flash it.')
         out = os.path.join(HERE, lines[-3].strip())
         final += '_RealNames'
+    if '--dsp-opt' in argv:                          # nocaseguy's rewrites, ported: tools/dsp_opt_apply.py
+        patch = os.path.abspath(argv[argv.index('--dsp-opt') + 1])
+        log = step(['tools/dsp_opt_apply.py', os.path.relpath(out, HERE), '--patch', patch], quiet=False)
+        if 'ALL OK' not in log.splitlines()[-1]:
+            sys.exit('\nbuild.py: the DSP rewrites FAILED their check: do not flash it.')
+        out = os.path.join(HERE, log.splitlines()[-3].strip())
+        final += '_DspOpt'
     named = os.path.join(HERE, 'build', f'HX_Effects_v3.80.0_{final}.hxf')
     shutil.copyfile(out, named)
     out, rel = named, os.path.relpath(named, HERE)

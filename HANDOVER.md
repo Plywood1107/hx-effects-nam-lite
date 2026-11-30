@@ -898,6 +898,70 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   Phase 4 branch to be flashed and played with Phase 4's first image (not yet run on the unit). The on-unit stage
   profile is the way back in if NAM's load ever limits presets.
 
+## 2026-11-29: Phase 4, porting nocaseguy's DSP rewrites (branch `dsp-opt-port`; offline so far)
+
+- **Source**: github.com/nocaseguy/hx-stomp-nam-lite, branch `dsp-opt-patch-list` (GPL-3.0-or-later): tools/dsp_opt/
+  patch.json (59 groups: per group the stock HX Stomp range, its hash, the units his rewrite sets) and apply.py. Read
+  as data from a local clone (~/hx-stomp-nam-lite, `git fetch origin dsp-opt-patch-list`); not copied into this repo.
+  His notes confirm Phase 3's guess from chip measurements: a DM access into the code's own block costs a cycle
+  unless the instruction also does a PM access, and a same-block DM + PM pair costs one.
+- **Match** (fresh, HX Effects 3.80.0 stock Entry 2): 2 groups at the same place, 22 at one shift (48-bit code -3
+  instructions; the VISA pitch/reverb engines -0xdf1, -0xf91, -0x7326, -0xe19 parcels), and the other 35 present too
+  but with a few instructions differing. Every such difference is an absolute address: direct jumps/calls into code
+  moved by -3, and data addresses moved by -1906 (Block 2 tables), -350 (Block 0), -112 (Block 3), -1807 (one).
+- **`tools/dsp_opt_port.py`** (new): finds each group, turns every stock difference into a verified address pair
+  (98 pairs; identical stock instructions prove their addresses too), moves the new units by the shift and relocates
+  each absolute-address field in them (direct jump/call/CJUMP, DM(address), immediate into an I or B register, a
+  constant that the stock code proves is an address); relative branches and loop ends must land where the shift
+  puts them; an opcode it doesn't decode, or an address it can't verify, refuses the group. `--selftest` relocates
+  each group's HX Stomp stock code the same way: it must give the HX Effects' own stock code, unit for unit.
+- **Result**: 43 of the 44 48-bit groups ported (all amp, distortion, small shared kernels and the ISA reverb ones),
+  **selftest ALL OK** (all 43 reproduce the HX Effects stock code exactly). 16 left for review: the 15 VISA groups
+  (poly pitch engine: ring_read, fft_post, e912, copy1/2, binscan/_x2; Dynamic and Non-Linear reverbs) and fb_win
+  (Feedbacker, VISA in DDR2): there is no VISA decoder here, so their addresses can't be checked. The Poly family's
+  gains are in those.
+- **ssim proof (2026-11-30, `tools/dsp_opt_prove.py`, plan step 3)**: the HX Effects stock code and the image with
+  all 43 groups applied, run from the same generated state and compared. The state is the kernel dispatcher's
+  (0x8cb37: I3 the member record, I15 the entry, I0/I8 the DM/PM blocks, I1/I2 in/out, M15 = 0, the C runtime's
+  M5..M7/M13..M15); entries come from the DDR2 kernel table (0x200000.., 8-word records {id, init, 0, 0, control,
+  process entry, ..}) by static reachability (direct flow, calls, immediates that are code addresses, and DM jump
+  tables such as 0xc6b42). A run passes when both return with the same value in every memory word either wrote and
+  the same I7/B7/L7, M5-M7, M13-M15, MODE1. **3,872 runs: 3,701 identical, 0 different** (the rest: both versions
+  stopped, e.g. a random loop count). **All 44 instructions whose address fields the port rewrote ran in identical
+  runs**; 1,297 of the 1,414 ported instructions did. Not reached: amp2_23f3_m12 (modes 1 and 2, 0/38), k3_dec3 (the
+  /3 decimator, 0/12, its rewrite takes the count from its caller's L3), amp_tonestack_b 33/69, amp_k836 76/99 and a
+  few single instructions: all are byte-for-byte nocaseguy's units moved by -3, no address changed. The two
+  waveshapers are called through a code pointer in their kernel's instance (word 0x1e / 0x13-0x14): `--direct` sets
+  it, and both then match from their own kernels. Data registers differ after the waveshapers (scratch; memory and
+  the dispatcher's registers match).
+- **Simulator fixes found on the way** (tools/sharc/ssim.py): the proof needs `strict_cbufen` with MODE1 CBUFEN (a
+  pre-modify offset doesn't wrap on the chip; the loose mode made k3_43e's stock code write its zeros to the wrong
+  words, a false difference); added ALU MANT (0xAD), the fixed-point multiplier family (Rn/MRF/MRB = [MR +/-] Rx * Ry,
+  signed/unsigned, integer/fractional, rounded; checked against the six hand-written cases on random operands);
+  FIX/TRUNC saturate on infinity and give all ones on NaN, as the chip does. Not modelled still: 40-bit registers
+  (stock audio runs with RND32 off), so the proof is of the port's addresses, not a re-proof of his bit-exactness,
+  which he measured on the chip.
+- **Upstream since**: nocaseguy's main has a VISA disassembler (tools/sharc/visa_dis.py, PR #15 by wisemandenny,
+  GPL); it decodes the VISA forms, so it could unblock the 16 review groups (VISA relocation needs the address fields
+  of the 16/32-bit forms).
+- **Apply step** (`tools/dsp_opt_apply.py`; `build.py ... --dsp-opt PATCH.json`, last step, name ends _DspOpt): ports
+  fresh (dsp_opt_port.port_all, the same report the proof ran on), checks every applied routine is the stock one in
+  the base, edits the units in place in the base's loader blocks, reads back (exactly the ported units changed in
+  Entry 2's stream, boot kernel and block shapes the same, every other entry byte for byte), packs, l6ia_verify. Our
+  builds don't touch anything the ported code uses: its 35 data addresses (64 words each) and the 13 routines it
+  calls are the stock ones in the full build (one false hit: 0x200000 is MODE1's PEYEN bit, not the table).
+- **Test image** (2026-11-30): `build.py full --real-names --dsp-opt` → build/HX_Effects_v3.80.0_NAM_Amps_Effects_
+  RealNames_DspOpt.hxf, **MD5 6f10bacc806007b381c6b2edf32e1835, verified ALL OK**. Against the unit's 9fd3aa01 only
+  Entry 2 differs: the 1,414 ported instructions and 10 in the NAM kernel (0xc53c6..0xc53cf, the n_put anomaly fix).
+  Flashed with tools/flash.py 2026-11-30 (written in 99 s): **booted**, main app F15Main v3.80 after 12 s. User, the
+  same day, after playing the suggested set (the top savers on the Stomp: amps Sunn Model T Nrm, Fender Twin Vib,
+  Grammatico GSG, Cali Texas Ch 1, Bogner Uberschal, Marshall JTM50 B; preamps Div13 JRT 9/15, Line 6 Clarity;
+  drives Jordan Boss Tone, Maxon SD9, Arbiter FuzzFace, ProCo RAT, Carvin VLD1, TS808, Klon, Chandler TubeDrv;
+  Hot Springs, '63 Spring, Plate, Glitz, Ganymede; EQs, wah, filter, gate, LA-2A, ring mod, FlexoVibe; NAM; a full
+  preset): **all working**. The unit now runs 6f10bacc. Not measured yet.
+- **Not done yet**: flash (ask first), measure the affected models with the sweep rig, play amps / drives / reverbs,
+  soak a full preset; then reflash 9fd3aa01 or keep, and re-cost from the readings.
+
 ## Don'ts
 
 - Don't change the MD5 check to force another firmware through; every offset above is for 3.80.0.
