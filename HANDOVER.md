@@ -959,8 +959,34 @@ memwin reads the ARM's memory, not the DSP's, and no DSP-to-ARM path is known.
   drives Jordan Boss Tone, Maxon SD9, Arbiter FuzzFace, ProCo RAT, Carvin VLD1, TS808, Klon, Chandler TubeDrv;
   Hot Springs, '63 Spring, Plate, Glitz, Ganymede; EQs, wah, filter, gate, LA-2A, ring mod, FlexoVibe; NAM; a full
   preset): **all working**. The unit now runs 6f10bacc. Not measured yet.
-- **Not done yet**: flash (ask first), measure the affected models with the sweep rig, play amps / drives / reverbs,
-  soak a full preset; then reflash 9fd3aa01 or keep, and re-cost from the readings.
+- **Full sweep with the rewrites (2026-12-01)**: rig image `build.py full --dsp-opt PATCH.json -- --dsprig` (MD5
+  bc2251e009336e35a841f98a5788a293), flashed, then `dsp_load.py sweep 3D --seconds 12 --out build/dsp_load/
+  sweep-dspopt.jsonl`: 682 models, 679 read (the same 679 as sweep-noise.jsonl), 3D put back IDENTICAL. Base 18.2-18.8
+  (median 18.3) against 18.6-18.7. Against sweep-noise.jsonl (points over the nearest base, noise point):
+  **all 679: 11.35 -> 9.72 (-14 %)**; amps 23.2 -> 19.0 (-18 %), preamps 15.3 -> 12.7 (-17 %), distortion 9.8 -> 8.3
+  (-15 %), filter/synth/wah -11..-13 %, delay/mod/reverb/dynamics/cabs -7..-9 %, pitch -4 %. Top: EV Panama Red
+  35.9 -> 29.3, PV Vitriol Lead 35.7 -> 29.3, Brit Plexi Jump 31.0 -> 25.0, Grammatico GSG 30.5 -> 24.6, Legendary
+  Drive 27.3 -> 22.1. **No regression** (worst -0.24, noise). Still heaviest: the Poly family 53-56 % (VISA, not
+  ported: Phase 5), NAM A2 Lite 45.6 %, the PV Vitriols 47.5 %. Comparison script: scratchpad compare.py; table in
+  build/dsp_load/compare-dspopt.json.
+- **Re-cost, test build (2026-12-01; the user chose a play test over the corners sweep)**: estimated worst now =
+  worst without the rewrites (sweep-noise + sweep-corners) less the noise point's drop; Phase 2's rule on it gives
+  62 models (34 amps, 11 preamps, 14 distortions, 2 Hot Springs, 80A Flanger), 61 after leaving out Xenomorph Fuzz
+  mono (Garrrry Tank's slot: the sweep read our kernel). `tools/fair_costs.py` / `build.py ... --dsp-opt PATCH.json
+  --fair-costs` writes only those Table 1 charge words, in the table in use (the amps build's moved copy), each
+  checked to hold its stock charge first. E.g. Fullerton Nrm/Brt 2800 -> 1925, GrammaticoLG Nrm/Brt 2925 ->
+  2025/2050, Tone Sovereign stereo 2850 -> 1775, Placater Dirty 2800 -> 2125, PV Vitriol Lead/Crunch 3700 ->
+  3175/3125. Image `build.py full --real-names --dsp-opt PATCH.json --fair-costs` → build/HX_Effects_v3.80.0_NAM_
+  Amps_Effects_RealNames_DspOpt_FairCosts.hxf, **MD5 7fdd8fb491fd0c3f041cc8d16af207f7, verified ALL OK** (a clean
+  rebuild gives the same bytes). Flashed 2026-12-01: **booted**. Not checked at the corners; the play test instead:
+  five presets each over the old limit and 93-97 % of it now, written to 4A-4D/5A (empty before, put back IDENTICAL
+  after): FC1 Fullerton Brt + Fullerton Nrm + GrammaticoLG Nrm + 1x12 Blue Bell + 2x12 Double C12N (7315, was 9965);
+  FC2 Tone Sovereign st + Clawthorn + Legendary Drive + 80A Flanger (7075, was 10225); FC3 Heir Apparent + PV Vitriol
+  Lead + Placater Dirty + 4x12 Greenback25 (6970, was 8720); FC4 Tone Sovereign mono + EV Panama Red / Revv Gen Red /
+  SVT-4 PRO preamps + Hot Springs mono (7250, was 9635); FC5 KWB + Brit Plexi Jump + Brit 2203 + 80A Flanger (7100,
+  was 9097). User, knobs up, footswitches, preset changes: **all working**. The unit runs 7fdd8fb4. The preset
+  builder's catalog still has the stock charges. Old test presets 2A "Overlay Test 1" and 29A "Controls Test 2"
+  cleared to New Preset at the user's request (copies were in the session scratchpad).
 
 ## Don'ts
 
