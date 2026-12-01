@@ -21,6 +21,8 @@ stock charge; the new charge is lower; read back, only Entry 0 differs, and in i
 header; every archive checksum holds (l6ia_verify); the packed .hxf unpacks to the same archive.
 
 usage: .venv/bin/python tools/fair_costs.py BASE.hxf      writes build/<base>_FairCosts.hxf and checks it
+       .venv/bin/python tools/fair_costs.py --js           writes tools/preset-builder/fair-costs.js (the same table,
+                                                           for the preset builder's Lower charges box)
 """
 import hashlib
 import os
@@ -156,7 +158,19 @@ def plan_read(e0, e3):
     return out, None
 
 
+def write_js():
+    import json
+    out = os.path.join(ROOT, 'tools', 'preset-builder', 'fair-costs.js')
+    open(out, 'w').write('// fair-costs.js - written by tools/fair_costs.py --js. Do not edit by hand.\n'
+                         '// FAIR_COSTS: firmware model name -> [stock charge, charge in a build.py --dsp-opt --fair-costs image], in\n'
+                         '// Table 1 units (75 a percent). The page uses the second only where its catalogue has the first.\n'
+                         f'window.FAIR_COSTS = {json.dumps({k: list(v) for k, v in COSTS.items()}, sort_keys=True)};\n')
+    print(f'{os.path.relpath(out, ROOT)}: {len(COSTS)} charges')
+
+
 def main():
+    if sys.argv[1:] == ['--js']:
+        return write_js()
     if len(sys.argv) != 2 or sys.argv[1] in ('-h', '--help'):
         sys.exit(__doc__)
     import l6ia
